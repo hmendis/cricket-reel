@@ -51,6 +51,7 @@ class SettingsIn(BaseModel):
     matches_dir: str | None = None
     clip_before: float | None = None
     clip_after: float | None = None
+    default_trans: str | None = None
     auto_drop: dict[str, bool] | None = None
     quick_links: list[dict] | None = None
     camera: str | None = None

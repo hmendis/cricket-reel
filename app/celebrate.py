@@ -140,6 +140,46 @@ def find(F: dict, t0: float, t1: float) -> dict | None:
     return at(F, i * b)
 
 
+def find_all(F: dict, min_gap_s: float = 20.0, limit: int = 8) -> list[dict]:
+    """Find top sustained celebration moments across the recording, separated by at least min_gap_s."""
+    vdb = F.get("voice_db")
+    if vdb is None or not len(vdb):
+        return []
+    b = float(F.get("bin") or BIN)
+    n = max(1, int(2.5 / b))
+    ex = vdb - F["base_db"]
+    c = np.concatenate([[0.0], np.cumsum(ex, dtype=np.float64)])
+    ends = np.minimum(len(ex), np.arange(len(ex)) + n)
+    sustained = (c[ends] - c[:len(ex)]) / np.maximum(1, ends - np.arange(len(ex)))
+    order = np.argsort(-sustained)
+    picked: list[dict] = []
+    for idx in order:
+        if sustained[idx] < MIN_DB:
+            break
+        t = float(idx * b)
+        if any(abs(t - p["t"]) < min_gap_s for p in picked):
+            continue
+        info = at(F, t)
+        dur = round(min(3.0, max(2.0, float(fade(F, t, 3.0)))), 1)
+        mm, ss = divmod(int(round(t)), 60)
+        picked.append({**info, "t": round(t, 1), "dur": dur, "label": f"Celebration ({mm}:{ss:02d})"})
+        if len(picked) >= limit:
+            break
+    if not picked:
+        for idx in order:
+            if sustained[idx] < FADE_DB:
+                break
+            t = float(idx * b)
+            if any(abs(t - p["t"]) < min_gap_s for p in picked):
+                continue
+            info = at(F, t)
+            mm, ss = divmod(int(round(t)), 60)
+            picked.append({**info, "t": round(t, 1), "dur": 2.5, "label": f"Moment ({mm}:{ss:02d})"})
+            if len(picked) >= limit:
+                break
+    return sorted(picked, key=lambda x: x["t"])
+
+
 def fade(F: dict, t: float, max_s: float = 6.0) -> float:
     """Seconds from t until the voice excess has stayed under FADE_DB for half a second (at most max_s)."""
     b = F["bin"]

@@ -1,123 +1,239 @@
-// The app shell: one top bar (plain-text app name + version, match crumb, the step bar, saved state, running job,
-// Claude cost, Provide feedback, settings). 2.2: the step bar sits in the top bar, only once a match is open. No logos (G2).
+// Minimal full-width sticky header, match switcher, job chip, feedback bundle and auto-saving slide-over Settings drawer.
 import { api } from './core/api.js';
 import { isActive } from './core/jobs.js';
-import { esc, money } from './core/util.js';
-import { $, ic, sheet, toast, toastErr } from './ui.js';
+import { auDate, esc } from './core/util.js';
+import { $, confirmSheet, ic, sheet, toast, toastErr } from './ui.js';
 
-// 'look' stays in the order (2.2 removed the Look step) so a match saved at that step still opens, as arranged.
-const ORDER = ['import', 'sheet', 'sync', 'synced', 'review', 'arrange', 'look', 'exported', 'described'];
-const at = s => Math.max(0, ORDER.indexOf(s));
-
-export const STEPS = [
-  { key: 'import', name: 'Import', icon: 'upload', c: '--blue', href: id => `#import/${id}`, open: 'import', done: 'sync' },
-  { key: 'sync', name: 'Sync', icon: 'audio', c: '--teal', href: id => `#sync/${id}`, open: 'sync', done: 'synced' },
-  { key: 'review', name: 'Review', icon: 'scissors', c: '--green', href: id => `#review/${id}`, open: 'synced', done: 'arrange' },
-  { key: 'arrange', name: 'Arrange', icon: 'layers', c: '--amber', href: id => `#arrange/${id}`, open: 'review', done: 'look' },
-  { key: 'export', name: 'Export', icon: 'download', c: '--blue', href: id => `#export/${id}`, open: 'arrange', done: 'exported' },
-  { key: 'describe', name: 'Describe', icon: 'type', c: '--purple', href: id => `#describe/${id}`, open: 'exported', done: 'described' },
-];
-export const stepNo = key => STEPS.findIndex(s => s.key === key) + 1;
-/** "Step 3 of 6 · Review" */
-export const stepLabel = (key, name) => `Step ${stepNo(key)} of ${STEPS.length} · ${name || STEPS[stepNo(key) - 1].name}`;
+const TRANS = [['cut', 'Cut'], ['fade', 'Crossfade'], ['slideleft', 'Swipe'], ['slideup', 'Slide up'], ['zoomin', 'Zoom']];
 
 export const shell = {
   status: null,     // /api/status
-  match: null,      // the open match (or null in the library)
-  step: null,       // nav key of the screen ('import', 'sync', …) or null
-  title: '',        // crumb text when there is no match
-  screen: null,     // the mounted screen: { context(), key(e), unmount() }
-  costOpen: false,
+  matches: [],      // /api/matches
+  match: null,      // active match object or null
+  step: null,       // 'setup' | 'edit' | 'export'
+  title: '',
+  screen: null,     // { context(), key(e), unmount() }
+  settingsOpen: false,
+  menuOpen: false,
+  keysOpen: false,
+  onDefaultTrans: null, // optional hook called when Global Transition changes
 };
 
 export function topbar() {
   const m = shell.match;
+  const label = m ? m.name : (shell.title || 'New match');
+  const ver = shell.status ? `v${esc(shell.status.version)}` : '';
   return `<header class="topbar">
-    <a class="appname" href="#home" aria-label="Cricket Reel, all matches">Cricket Reel<span class="ver">v${esc(shell.status ? shell.status.version : '')}</span></a>
-    ${m ? `<div class="crumb"><span class="sep">/</span><b title="${esc(m.name)}">${esc(m.name)}</b></div>`
-      : shell.title ? `<div class="crumb"><span class="sep">/</span><b>${esc(shell.title)}</b></div>` : ''}
-    ${nav()}
-    <div class="tb-right">
-      ${m ? `<span class="saved" id="saved" aria-live="polite">${ic('check', 'sm')}<span>Saved</span></span>` : ''}
-      <span id="jobchip"></span>
-      <div style="position:relative" id="costwrap"><button class="costchip" data-shell="cost" aria-expanded="false" title="Claude API cost">${ic('coins', 'sm')}<span id="costusd">$0.00</span></button></div>
-      <button class="btn sm" data-shell="feedback" title="Save a feedback bundle for a later Claude session">${ic('message', 'sm')}<span class="hide-sm">Provide feedback</span></button>
-      <a class="btn icon sm ghost" href="#settings" aria-label="Settings" title="Settings">${ic('gear')}</a>
+    <div class="tb-left">
+      <a class="appname" href="#home" aria-label="Cricket Reel"><span class="cr-mark">CR</span><span>Cricket Reel</span><span class="ver">${ver}</span></a>
+      <div class="match-pick" id="matchPick">
+        <button class="match-pick-btn" id="matchMenuBtn" type="button" aria-expanded="${shell.menuOpen}">
+          <span class="truncate" id="activeMatchName">${esc(label)}</span>
+          ${ic('down', 'sm')}
+        </button>
+        <div class="match-menu ${shell.menuOpen ? '' : 'hidden'}" id="matchMenu"></div>
+      </div>
     </div>
-  </header>`;
+    <div class="tb-right">
+      <span class="saved" id="saved" aria-live="polite">${ic('check', 'sm')}<span>Saved</span></span>
+      <span id="jobchip"></span>
+      <button class="btn icon sm subtle mono" id="keysBtn" type="button" title="Keyboard shortcuts (?)" aria-expanded="${shell.keysOpen}">?</button>
+      <button class="btn sm ghost" data-shell="feedback" type="button" title="Save a feedback bundle">${ic('message', 'sm')}<span class="hide-sm">Feedback</span></button>
+      <button class="btn sm ghost" id="openSettingsBtn" type="button">${ic('gear', 'sm')}<span>Settings</span></button>
+    </div>
+  </header>
+  ${keysPopoverHtml()}
+  ${settingsDrawerHtml()}`;
 }
 
-/** The step bar: only while a match is open (not on Home, Settings or a new match without one). */
-export function nav() {
-  const m = shell.match, reached = m ? at(m.step) : -1;
-  if (!m) return '';
-  const items = STEPS.map(s => {
-    const on = shell.step === s.key, ok = m && reached >= at(s.open), done = m && reached >= at(s.done);
-    const href = ok ? s.href(m.id) : '#';
-    return `<a href="${href}" class="${on ? 'on' : ''} ${done ? 'done' : ''}" style="--c:var(${s.c})" aria-label="${s.name}${done ? ' (done)' : ''}${ok ? '' : ' (not available yet)'}"
-      ${on ? 'aria-current="page"' : ''} ${ok ? '' : 'aria-disabled="true" tabindex="-1"'} title="${s.name}">${ic(s.icon)}<span>${s.name}</span></a>`;
-  }).join('');
-  return `<nav class="nav" aria-label="Workflow">${items}</nav>`;
+function keysPopoverHtml() {
+  return `<div class="keys-pop ${shell.keysOpen ? '' : 'hidden'}" id="keysPop" role="dialog" aria-label="Keyboard shortcuts">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:6px;border-bottom:1px solid var(--border);font-weight:700">
+      <span>Keyboard Shortcuts</span>
+      <button class="btn icon sm ghost" id="closeKeysBtn" type="button" style="height:24px;width:24px">${ic('x', 'sm')}</button>
+    </div>
+    <div class="kr"><span>Play / Pause</span><kbd>Space</kbd></div>
+    <div class="kr"><span>Prev / Next clip</span><kbd>← / →</kbd></div>
+    <div class="kr"><span>Playhead ±1 frame</span><kbd>[ / ]</kbd></div>
+    <div class="kr"><span>Playhead ±1 second</span><kbd>Shift + [ / ]</kbd></div>
+    <div class="kr"><span>Set contact at playhead</span><kbd>P</kbd></div>
+    <div class="kr"><span>Add 3.5s clip at playhead</span><kbd>A</kbd></div>
+    <div class="kr"><span>In Reel / Hook / Highlight</span><kbd>K / H / S</kbd></div>
+    <div class="kr"><span>Confirm sync check</span><kbd>Enter</kbd></div>
+    <div class="kr"><span>Undo</span><kbd>Ctrl+Z</kbd></div>
+  </div>`;
 }
 
-/** Saved / Saving… / Not saved, in the top bar. */
+export function renderMatchMenu() {
+  const menu = $('#matchMenu');
+  if (!menu) return;
+  const curId = shell.match && shell.match.id;
+  const rows = (shell.matches || []).map(m => {
+    const on = m.id === curId;
+    const date = (m.name.match(/^\d{4}-\d{2}-\d{2}/) || [m.created ? m.created.slice(0, 10) : ''])[0];
+    const title = m.name.replace(/^\d{4}-\d{2}-\d{2}\s*/, '') || m.name;
+    return `<div class="match-opt ${on ? 'on' : ''}" data-open-match="${esc(m.id)}" role="button" tabindex="0">
+      <div style="min-width:0;flex:1">
+        <div class="truncate">${esc(title)}</div>
+        <div class="cap mono" style="font-size:10.5px;opacity:.7">${esc(auDate(date) || m.step)}</div>
+      </div>
+      <button class="del-m" data-del-match="${esc(m.id)}" type="button" title="Delete match" aria-label="Delete ${esc(m.name)}">✕</button>
+    </div>`;
+  }).join('') || '<div class="cap muted" style="padding:8px 10px">No matches yet.</div>';
+  menu.innerHTML = `<div class="match-menu-list">${rows}</div>
+    <div class="match-menu-foot"><button class="btn sm primary" id="newMatchMenuBtn" type="button" style="width:100%">+ New match</button></div>`;
+}
+
+export async function refreshMatches() {
+  try {
+    shell.matches = await api('GET', '/api/matches');
+    renderMatchMenu();
+    const lbl = $('#activeMatchName');
+    if (lbl) lbl.textContent = shell.match ? shell.match.name : (shell.title || 'New match');
+  } catch (e) { /* keep existing list */ }
+}
+
 export function saving(state) {
   const el = $('#saved');
   if (!el) return;
   el.lastElementChild.textContent = state === 'saving' ? 'Saving…' : state === 'error' ? 'Not saved' : 'Saved';
-  el.style.color = state === 'error' ? 'var(--pink)' : '';
+  el.style.color = state === 'error' ? 'var(--danger)' : '';
 }
 
-// ---------- Claude cost (E3) ----------
-let usage = null;
-export async function refreshCost() {
+// ---------- Slide-Over Auto-Saving Settings Drawer ----------
+function settingsDrawerHtml() {
+  const st = shell.status || { settings: {}, models: {} };
+  const s = st.settings || {};
+  const names = s.other_names || [];
+  const trans = s.default_trans || 'cut';
+  return `<div class="drawer-back ${shell.settingsOpen ? '' : 'hidden'}" id="settingsBackdrop"></div>
+  <aside class="drawer ${shell.settingsOpen ? 'open' : ''}" id="settingsDrawer" aria-label="Settings">
+    <div class="drawer-head">
+      <div style="display:flex;align-items:center;gap:8px">
+        <strong style="font-size:14px">Settings</strong>
+        <span class="cap mono" style="color:var(--primary-soft-text)">Auto-saved</span>
+      </div>
+      <button class="btn icon sm subtle" id="closeSettingsBtn" type="button" aria-label="Close Settings">${ic('x', 'sm')}</button>
+    </div>
+    <div class="drawer-body" id="settingsBody">
+      <div class="drawer-sec">
+        <label class="field" style="margin:0"><span>Primary name on score sheets</span>
+          <input class="inp" id="stBatter" type="text" value="${esc(s.batter_name || '')}" placeholder="e.g. Alex Carter">
+        </label>
+        <div class="cap muted" style="margin-top:2px">Other name spellings on sheets</div>
+        <div class="name-chips" id="stNames">${names.map(n => `<span class="name-chip">${esc(n)}<button type="button" data-rm-name="${esc(n)}" aria-label="Remove ${esc(n)}">✕</button></span>`).join('')}</div>
+        <div style="display:flex;gap:6px">
+          <input class="inp" id="stNewName" type="text" placeholder="Add alias (Enter)…" style="height:32px;font-size:12px">
+          <button class="btn sm" id="stAddNameBtn" type="button">Add</button>
+        </div>
+      </div>
+
+      <div class="drawer-sec" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <label class="field" style="margin:0"><span>Global transition</span>
+          <select class="inp" id="stTrans">${TRANS.map(([k, l]) => `<option value="${k}" ${trans === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        </label>
+        <label class="field" style="margin:0"><span>Encoder</span>
+          <select class="inp" id="stEncoder">
+            <option value="auto" ${s.encoder !== 'x264' ? 'selected' : ''}>Auto (QSV / x264)</option>
+            <option value="x264" ${s.encoder === 'x264' ? 'selected' : ''}>Software (x264)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="drawer-sec" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <label class="field" style="margin:0"><span>Default before (s)</span>
+          <input class="inp mono" id="stBefore" type="number" step="0.2" min="0.2" max="10" value="${Number(s.clip_before ?? 1.0)}">
+        </label>
+        <label class="field" style="margin:0"><span>Default after (s)</span>
+          <input class="inp mono" id="stAfter" type="number" step="0.2" min="0.2" max="10" value="${Number(s.clip_after ?? 2.0)}">
+        </label>
+      </div>
+
+      <div class="drawer-sec">
+        <label class="field" style="margin:0"><span>Venue (for captions)</span>
+          <input class="inp" id="stVenue" type="text" value="${esc(s.venue || '')}" placeholder="e.g. Box Hill Indoor Sports">
+        </label>
+        <label class="field" style="margin:0"><span>Claude API key <span class="mono" style="font-weight:400">(${st.api_key ? `saved via ${esc(st.api_key_source || 'settings')}` : 'not set'})</span></span>
+          <div style="display:flex;gap:6px">
+            <input class="inp mono" id="stApiKey" type="password" placeholder="${st.api_key ? 'sk-ant-•••••••• (paste to replace)' : 'sk-ant-…'}" style="font-size:12px">
+            <button class="btn sm" id="stSaveKeyBtn" type="button">Save</button>
+            ${st.api_key ? '<button class="btn sm ghost" id="stTestKeyBtn" type="button">Test</button>' : ''}
+          </div>
+        </label>
+      </div>
+
+      <div class="drawer-sec">
+        <label class="field" style="margin:0"><span>Matches folder</span>
+          <input class="inp mono" id="stMatchesDir" type="text" value="${esc(s.matches_dir || '')}" placeholder="${esc(st.matches_dir || '')}" style="font-size:11.5px">
+        </label>
+      </div>
+    </div>
+  </aside>`;
+}
+
+export function openSettings(force) {
+  shell.settingsOpen = force ?? !shell.settingsOpen;
+  const back = $('#settingsBackdrop');
+  const drawer = $('#settingsDrawer');
+  if (back) back.classList.toggle('hidden', !shell.settingsOpen);
+  if (drawer) drawer.classList.toggle('open', shell.settingsOpen);
+  if (shell.settingsOpen) {
+    const b = $('#stBatter');
+    if (b) setTimeout(() => b.focus(), 40);
+  }
+}
+
+async function saveSettingPatch(patch, toastMsg = 'Setting saved') {
   try {
-    usage = await api('GET', '/api/usage' + (shell.match ? `?match_id=${encodeURIComponent(shell.match.id)}` : ''));
-    const el = $('#costusd');
-    if (el) el.textContent = money(shell.match ? usage.match.usd : usage.session.usd);
-  } catch (e) { /* the chip just keeps its last value */ }
-}
-function costPop() {
-  const u = usage || { match: { usd: 0, calls: 0, steps: [] }, session: { usd: 0, calls: 0 } };
-  const rows = u.match.steps.map(s => `<tr><td><b>${esc(s.name)}</b><br><span class="muted">${s.calls} call${s.calls === 1 ? '' : 's'} · ${s.input.toLocaleString('en-AU')} in · ${s.output.toLocaleString('en-AU')} out tokens${s.models.length ? ' · ' + esc(s.models.join(', ')) : ''}</span></td><td>${money(s.usd)}</td></tr>`).join('');
-  return `<div class="pop" role="dialog" aria-label="Claude API cost">
-    ${shell.match ? `<div class="label" style="margin-top:0">This match</div><table>${rows || '<tr><td class="muted">No Claude calls yet. Spawtz score sheets are free.</td><td></td></tr>'}
-      <tr class="tot"><td>Match total · ${u.match.calls} call${u.match.calls === 1 ? '' : 's'}</td><td>${money(u.match.usd)}</td></tr></table>` : ''}
-    <div class="label" ${shell.match ? '' : 'style="margin-top:0"'}>Since the app opened</div>
-    <table><tr class="tot"><td>Session total · ${u.session.calls} call${u.session.calls === 1 ? '' : 's'}</td><td>${money(u.session.usd)}</td></tr></table>
-    <p class="cap muted" style="margin-top:8px">Worked out from the tokens in each response and the model's price list, in US dollars. Video never leaves this laptop.</p>
-  </div>`;
-}
-function toggleCost(force) {
-  shell.costOpen = force ?? !shell.costOpen;
-  const w = $('#costwrap'); if (!w) return;
-  const old = w.querySelector('.pop'); if (old) old.remove();
-  w.firstElementChild.setAttribute('aria-expanded', shell.costOpen);
-  if (shell.costOpen) { w.insertAdjacentHTML('beforeend', costPop()); refreshCost().then(() => { const p = w.querySelector('.pop'); if (p && shell.costOpen) p.outerHTML = costPop(); }); }
+    const updated = await api('PUT', '/api/settings', patch);
+    if (shell.status) shell.status.settings = updated;
+    if (patch.default_trans && shell.onDefaultTrans) shell.onDefaultTrans(patch.default_trans);
+    toast(toastMsg);
+    return updated;
+  } catch (e) { toastErr(e); return null; }
 }
 
-// ---------- Provide feedback (G4) ----------
+function redrawNameChips() {
+  const box = $('#stNames');
+  if (!box || !shell.status) return;
+  const names = shell.status.settings.other_names || [];
+  box.innerHTML = names.map(n => `<span class="name-chip">${esc(n)}<button type="button" data-rm-name="${esc(n)}" aria-label="Remove ${esc(n)}">✕</button></span>`).join('');
+}
+
+// ---------- Running job chip & cost ----------
+let jobs = [], jobT = 0;
+export async function refreshCost() { /* Kept exported for compatibility */ }
+
+async function pollJobs() {
+  clearTimeout(jobT);
+  try { jobs = (await api('GET', '/api/jobs')).filter(isActive); } catch (e) { jobs = []; }
+  renderJobChip();
+  jobT = setTimeout(pollJobs, jobs.length ? 2000 : 6000);
+}
+
+export function renderJobChip() {
+  const el = $('#jobchip');
+  if (!el) return;
+  const j = jobs[0];
+  const word = { sync: 'Syncing', render: 'Rendering', export: 'Exporting', describe: 'Writing' }[j && j.kind] || 'Working';
+  el.innerHTML = j ? `<a class="jobchip" href="#match/${esc(j.match_id)}" title="Open running job"><span class="spin"></span>${word} ${Math.floor((j.progress || 0) * 100)}%</a>` : '';
+}
+
+// ---------- Feedback bundle ----------
 function feedbackSheet() {
   const ctx = (shell.screen && shell.screen.context && shell.screen.context()) || '';
-  const where = (STEPS.find(s => s.key === shell.step) || {}).name || (shell.match ? 'Match' : shell.title || 'Matches');
-  const env = shell.status ? `v${shell.status.version}${shell.status.desktop ? ', desktop app' : ', browser'}${shell.status.ffprobe ? ', FFmpeg found' : ''}` : '';
-  const s = sheet(`<div class="eyebrow"><span class="dot"></span>Provide feedback</div><h2>Save a feedback bundle</h2>
-    <p class="small muted" style="margin:6px 0 14px">A later Claude session can read it to fix or improve the app. It's saved on this laptop; nothing is sent anywhere.</p>
-    <label class="field"><span>What happened, or what would you change?</span><textarea id="fbtext" maxlength="5000" placeholder="For example: pinning ball 3.4 moved the wrong ball"></textarea></label>
-    <div class="label">Included</div>
+  const env = shell.status ? `v${shell.status.version}${shell.status.desktop ? ', desktop' : ', browser'}${shell.status.ffprobe ? ', FFmpeg found' : ''}` : '';
+  const s = sheet(`<div class="eyebrow"><span class="dot"></span>Provide feedback</div><h2 style="margin-top:6px">Save a feedback bundle</h2>
+    <p class="small muted" style="margin:6px 0 12px">Saved locally on this laptop so a later Claude session can inspect it.</p>
+    <label class="field"><span>What happened, or what would you change?</span><textarea id="fbtext" maxlength="5000" placeholder="Describe the issue…"></textarea></label>
     <div class="check-list">
-      <label class="switch"><span class="t">This screen<small>${esc(where)}${ctx ? ' · ' + esc(ctx) : ''}</small></span><input type="checkbox" data-inc="screen" checked></label>
-      <label class="switch"><span class="t">Recent logs<small>The app's last log lines</small></span><input type="checkbox" data-inc="logs" checked></label>
-      <label class="switch"><span class="t">App and environment<small>${esc(env)}, Windows and Python versions</small></span><input type="checkbox" data-inc="env" checked></label>
-      ${shell.match ? '<label class="switch"><span class="t">This match\'s data<small>match.json, sync.json, scorecard. No video.</small></span><input type="checkbox" data-inc="match" checked></label>' : ''}
+      <label class="switch"><span class="t">This screen<small>${esc(shell.step || 'workspace')}${ctx ? ' · ' + esc(ctx) : ''}</small></span><input type="checkbox" data-inc="screen" checked></label>
+      <label class="switch"><span class="t">Recent logs<small>Last log lines</small></span><input type="checkbox" data-inc="logs" checked></label>
+      <label class="switch"><span class="t">App and environment<small>${esc(env)}</small></span><input type="checkbox" data-inc="env" checked></label>
+      ${shell.match ? '<label class="switch"><span class="t">This match\'s data<small>match.json, sync.json, scorecard (no video)</small></span><input type="checkbox" data-inc="match" checked></label>' : ''}
     </div>
-    <div class="label">Removed before saving</div>
-    <div class="redact">API key            → <em>[removed]</em>
-Passwords, tokens  → <em>[removed]</em>
-Folders outside the app → <em>[outside path]</em>
-Matches and app folders → <em>kept</em></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-save>${ic('download', 'sm')}Save bundle</button></div>`,
-  { accent: 'var(--purple)', label: 'Provide feedback' });
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-save>${ic('download', 'sm')}Save bundle</button></div>`,
+  { label: 'Provide feedback' });
   s.el.querySelector('[data-save]').onclick = async e => {
     e.currentTarget.disabled = true;
     const include = {};
@@ -125,53 +241,142 @@ Matches and app folders → <em>kept</em></div>
     try {
       const r = await api('POST', '/api/feedback', {
         message: s.el.querySelector('#fbtext').value,
-        screen: include.screen ? { route: shell.step || 'home', hash: location.hash, context: ctx } : { route: shell.step || 'home' },
+        screen: include.screen ? { route: shell.step || 'workspace', hash: location.hash, context: ctx } : { route: shell.step || 'workspace' },
         match_id: shell.match ? shell.match.id : null, include,
       });
       s.close();
-      showSaved(r.name);
+      toast(`Feedback saved: ${r.name}`);
     } catch (err) { e.currentTarget.disabled = false; toastErr(err); }
   };
 }
-function showSaved(name) {
-  const s = sheet(`<div class="eyebrow"><span class="dot"></span>Feedback saved</div><h2>${ic('check')} Bundle saved</h2>
-    <p class="small muted" style="margin:8px 0 6px">In the app's feedback folder as</p><p class="mono small" style="overflow-wrap:anywhere">${esc(name)}</p>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-close>Close</button><button class="btn primary" data-open>${ic('folder', 'sm')}Open the folder</button></div>`, { accent: 'var(--purple)', label: 'Feedback saved' });
-  s.el.querySelector('[data-open]').onclick = async () => { try { const r = await api('POST', '/api/feedback/open-folder'); s.close(); if (!shell.status.desktop) toast('Feedback folder: ' + r.folder, { ms: 8000 }); } catch (err) { toastErr(err); } };
-}
-
-// ---------- running job chip (a sync keeps going if you leave its screen) ----------
-let jobs = [], jobT = 0;
-async function pollJobs() {
-  clearTimeout(jobT);
-  try { jobs = (await api('GET', '/api/jobs')).filter(isActive); } catch (e) { jobs = []; }
-  renderJobChip();
-  jobT = setTimeout(pollJobs, jobs.length ? 2000 : 6000);
-}
-export function renderJobChip() {
-  const el = $('#jobchip'); if (!el) return;
-  const j = jobs[0];
-  const page = j && `#${{ sync: 'sync', render: 'arrange', export: 'export', describe: 'describe' }[j.kind] || 'home'}/${j.match_id}`;
-  const here = j && shell.match && shell.match.id === j.match_id && shell.step === ({ sync: 'sync', render: 'arrange', export: 'export', describe: 'describe' }[j.kind]);
-  const word = { sync: 'Syncing', render: 'Rendering', export: 'Exporting', describe: 'Writing' }[j && j.kind] || 'Working';
-  el.innerHTML = j && !here ? `<a class="jobchip" href="${page}" title="Open the running job"><span class="spin"></span>${word} ${Math.floor((j.progress || 0) * 100)}%</a>` : '';
-}
 
 export function bindShell() {
-  document.addEventListener('click', e => {
-    const b = e.target.closest('[data-shell]');
-    if (b) { e.preventDefault(); if (b.dataset.shell === 'cost') toggleCost(); else feedbackSheet(); return; }
-    if (shell.costOpen && !e.target.closest('#costwrap')) toggleCost(false);
-    const a = e.target.closest('a[aria-disabled="true"]'); if (a) e.preventDefault();
+  document.addEventListener('click', async e => {
+    const t = e.target;
+    if (t.closest('#matchMenuBtn')) {
+      e.stopPropagation();
+      shell.menuOpen = !shell.menuOpen;
+      const m = $('#matchMenu');
+      if (m) m.classList.toggle('hidden', !shell.menuOpen);
+      if (shell.menuOpen) renderMatchMenu();
+      return;
+    }
+    const delBtn = t.closest('[data-del-match]');
+    if (delBtn) {
+      e.stopPropagation();
+      const id = delBtn.dataset.delMatch;
+      const m = shell.matches.find(x => x.id === id);
+      shell.menuOpen = false;
+      $('#matchMenu')?.classList.add('hidden');
+      if (await confirmSheet('Delete this match?', `“${esc((m && m.name) || id)}” and its match folder will be removed. Original video files elsewhere on disk are untouched.`, 'Delete match', { danger: true })) {
+        try {
+          await api('DELETE', `/api/matches/${encodeURIComponent(id)}`);
+          toast('Match deleted');
+          await refreshMatches();
+          if (shell.match && shell.match.id === id) {
+            const next = shell.matches[0];
+            location.hash = next ? `#match/${encodeURIComponent(next.id)}` : '#new';
+          }
+        } catch (err) { toastErr(err); }
+      }
+      return;
+    }
+    const openMatch = t.closest('[data-open-match]');
+    if (openMatch) {
+      shell.menuOpen = false;
+      $('#matchMenu')?.classList.add('hidden');
+      location.hash = `#match/${encodeURIComponent(openMatch.dataset.openMatch)}`;
+      return;
+    }
+    if (t.closest('#newMatchMenuBtn')) {
+      shell.menuOpen = false;
+      $('#matchMenu')?.classList.add('hidden');
+      location.hash = '#new';
+      return;
+    }
+    if (t.closest('#keysBtn')) {
+      e.stopPropagation();
+      shell.keysOpen = !shell.keysOpen;
+      $('#keysPop')?.classList.toggle('hidden', !shell.keysOpen);
+      return;
+    }
+    if (t.closest('#closeKeysBtn')) { shell.keysOpen = false; $('#keysPop')?.classList.add('hidden'); return; }
+    if (t.closest('#openSettingsBtn')) { openSettings(true); return; }
+    if (t.closest('#closeSettingsBtn') || t.closest('#settingsBackdrop')) { openSettings(false); return; }
+    if (t.closest('[data-shell="feedback"]')) { e.preventDefault(); feedbackSheet(); return; }
+
+    // Settings drawer actions
+    const rmName = t.closest('[data-rm-name]');
+    if (rmName && shell.status) {
+      const target = rmName.dataset.rmName;
+      const next = (shell.status.settings.other_names || []).filter(x => x !== target);
+      await saveSettingPatch({ other_names: next }, `Removed "${target}"`);
+      redrawNameChips();
+      return;
+    }
+    if (t.closest('#stAddNameBtn')) {
+      const inp = $('#stNewName');
+      const val = (inp && inp.value || '').trim();
+      if (!val || !shell.status) return;
+      const cur = shell.status.settings.other_names || [];
+      if (cur.includes(val)) { inp.value = ''; return; }
+      const ok = await saveSettingPatch({ other_names: [...cur, val] }, `Added "${val}"`);
+      if (ok) { inp.value = ''; redrawNameChips(); }
+      return;
+    }
+    if (t.closest('#stSaveKeyBtn')) {
+      const key = ($('#stApiKey')?.value || '').trim();
+      if (!key) return;
+      try {
+        const res = await api('PUT', '/api/settings/api-key', { key });
+        if (shell.status) { shell.status.api_key = res.api_key; shell.status.api_key_source = res.api_key_source; }
+        $('#stApiKey').value = '';
+        toast('API key saved');
+      } catch (err) { toastErr(err); }
+      return;
+    }
+    if (t.closest('#stTestKeyBtn')) {
+      try { await api('POST', '/api/test-key'); toast('Claude API key works'); } catch (err) { toastErr(err); }
+      return;
+    }
+
+    if (shell.menuOpen && !t.closest('#matchPick')) {
+      shell.menuOpen = false;
+      $('#matchMenu')?.classList.add('hidden');
+    }
+    if (shell.keysOpen && !t.closest('#keysPop')) {
+      shell.keysOpen = false;
+      $('#keysPop')?.classList.add('hidden');
+    }
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && shell.costOpen) toggleCost(false); });
+
+  document.addEventListener('change', async e => {
+    const t = e.target;
+    if (!t.closest('#settingsDrawer')) return;
+    if (t.id === 'stBatter') await saveSettingPatch({ batter_name: t.value.trim() }, 'Primary name saved');
+    else if (t.id === 'stTrans') await saveSettingPatch({ default_trans: t.value }, 'Global transition saved');
+    else if (t.id === 'stEncoder') await saveSettingPatch({ encoder: t.value }, 'Encoder saved');
+    else if (t.id === 'stBefore') await saveSettingPatch({ clip_before: Math.max(0.2, Math.min(10, parseFloat(t.value) || 1.0)) }, 'Default before saved');
+    else if (t.id === 'stAfter') await saveSettingPatch({ clip_after: Math.max(0.2, Math.min(10, parseFloat(t.value) || 2.0)) }, 'Default after saved');
+    else if (t.id === 'stVenue') await saveSettingPatch({ venue: t.value.trim() }, 'Venue saved');
+    else if (t.id === 'stMatchesDir') await saveSettingPatch({ matches_dir: t.value.trim() }, 'Matches folder saved');
+  });
+
+  document.addEventListener('keydown', e => {
+    if (e.target && e.target.id === 'stNewName' && e.key === 'Enter') {
+      e.preventDefault();
+      $('#stAddNameBtn')?.click();
+    }
+    if (e.key === 'Escape') {
+      if (shell.settingsOpen) openSettings(false);
+      if (shell.menuOpen) { shell.menuOpen = false; $('#matchMenu')?.classList.add('hidden'); }
+      if (shell.keysOpen) { shell.keysOpen = false; $('#keysPop')?.classList.add('hidden'); }
+    }
+  });
+
   pollJobs();
 }
+
 export const kickJobs = () => pollJobs();
-/** A save moved the match on (steps only go forward): unlock the next steps in the nav. */
-export function reached(step) {
-  if (!shell.match || at(shell.match.step) >= at(step)) return;
-  shell.match.step = step;
-  const nv = $('.topbar .nav'); if (nv) nv.outerHTML = nav();
-}
+export const reached = () => {};
 export const openFeedback = () => feedbackSheet();

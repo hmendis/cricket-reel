@@ -48,13 +48,8 @@ def test_a_saved_look_is_ignored_and_the_look_step_still_opens(tmp_data, tmp_pat
     assert matches.load(mid)["step"] == "exported"
 
 
-def test_six_steps_in_the_top_bar():
+def test_single_page_shell_has_no_step_bar():
     shell = (JS / "shell.js").read_text(encoding="utf-8")
-    steps = re.findall(r"\{ key: '(\w+)', name:", shell)
-    assert steps == ["import", "sync", "review", "arrange", "export", "describe"]
-    assert "'look'" in shell  # still in the order, so old matches open
-    assert "if (!m) return '';" in shell  # no step bar on Home
+    assert "class=\"nav\"" not in shell and "matchMenuBtn" in shell
     main_js = (JS / "main.js").read_text(encoding="utf-8")
-    assert "look.js" not in main_js and "+ nav()" not in main_js
-    for f in ("import", "sync", "review", "arrange", "export", "describe", "sheet"):
-        assert "of 7" not in (JS / f"{f}.js").read_text(encoding="utf-8"), f
+    assert "look.js" not in main_js and "workspace.js" in main_js

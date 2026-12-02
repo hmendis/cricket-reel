@@ -299,9 +299,12 @@ def suggestions(sc: dict, clips: list[dict]) -> dict:
 
 
 def _new(rtype: str, sug: dict, clips: list[dict]) -> dict:
+    trans = config.load_settings().get("default_trans", "cut")
+    if trans not in TRANSITIONS:
+        trans = "cut"
     r = Reel(rtype=rtype, order=list(matches.REEL_TYPES[rtype]), hook_text=sug["hooks"][0] if rtype == "batting" else "",
              outro_text=sug["outro"], target_max=45 if rtype == "batting" else 60,
-             target_min=30 if rtype == "batting" else 45).model_dump()
+             target_min=30 if rtype == "batting" else 45, trans=trans).model_dump()
     r["entries"] = default_entries(clips, r["target_max"], kinds_of(r))
     return r
 
@@ -391,4 +394,9 @@ def of(m: dict, rtype: str | None = None) -> dict:
     """One reel's settings (the active one by default), with defaults filled in."""
     rtype = rtype or m.get("reel_active") or m.get("highlights") or "batting"
     raw = (m.get("reels") or {}).get(rtype)
-    return Reel.model_validate(raw or {"rtype": rtype if rtype in RTYPE_NAMES else "batting"}).model_dump()
+    if raw:
+        return Reel.model_validate(raw).model_dump()
+    trans = config.load_settings().get("default_trans", "cut")
+    if trans not in TRANSITIONS:
+        trans = "cut"
+    return Reel.model_validate({"rtype": rtype if rtype in RTYPE_NAMES else "batting", "trans": trans}).model_dump()

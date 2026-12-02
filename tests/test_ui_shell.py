@@ -30,7 +30,7 @@ def test_every_module_import_resolves():
 
 def test_ui_files_are_revalidated(tmp_data):
     c = TestClient(main.app)
-    for path in ("/", "/styles.css", "/js/main.js", "/js/arrange.js"):
+    for path in ("/", "/styles.css", "/js/main.js", "/js/workspace.js"):
         r = c.get(path)
         assert r.status_code == 200 and r.headers["cache-control"] == "no-cache", path
     assert "no-cache" not in c.get("/api/status").headers.get("cache-control", "")

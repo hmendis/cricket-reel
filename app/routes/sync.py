@@ -5,7 +5,8 @@ from functools import lru_cache
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from .. import config, fielding, jobs, matches, media, sync, sync_job
 
@@ -230,6 +231,20 @@ class ManualIn(BaseModel):
     t: float
     role: str = "other"
     label: str = ""
+    before: float | None = Field(None, ge=0.2, le=10.0)
+    after: float | None = Field(None, ge=0.2, le=10.0)
+
+
+@router.get("/api/matches/{match_id}/celebrations")
+async def celebrations(match_id: str):
+    """Scan the match audio for 2-3 s celebration moments that can be inserted into the reel."""
+    from .. import celebrate
+    d = matches.match_dir(match_id)
+    state = config.read_json(d / "work" / "media.json", {}) or {}
+    if not state.get("signature") or not (d / "work" / "audio.wav").exists():
+        raise HTTPException(400, "Run the sync first.")
+    F = await run_in_threadpool(celebrate.load_or_compute, d / "work", state["signature"], state.get("motion_fps", 10))
+    return {"celebrations": celebrate.find_all(F)}
 
 
 @router.post("/api/matches/{match_id}/manual-clips")
@@ -240,7 +255,12 @@ def add_manual(match_id: str, body: ManualIn):
     with matches.edit(match_id) as m:
         clips = list(m.get("manual_clips") or [])
         n = max([int(c["id"][1:]) for c in clips] + [0]) + 1
-        clips.append({"id": f"m{n}", "t": round(max(0.0, body.t), 2), "role": body.role, "label": body.label.strip()[:40]})
+        item = {"id": f"m{n}", "t": round(max(0.0, body.t), 2), "role": body.role, "label": body.label.strip()[:40]}
+        if body.before is not None:
+            item["before"] = round(float(body.before), 2)
+        if body.after is not None:
+            item["after"] = round(float(body.after), 2)
+        clips.append(item)
         m["manual_clips"] = sorted(clips, key=lambda c: c["t"])
     return sync_job.overview(match_id)
 

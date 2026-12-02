@@ -125,7 +125,7 @@ def manual_clips(match: dict, sync: dict, old: dict) -> list[dict]:
         idx = MANUAL_BASE + int(mc["id"][1:])
         phase = "fielding" if f and f["range"][0] <= mc["t"] < f["range"][1] else "batting"
         c = Clip(index=idx, over=0, ball=0, code="", kind="manual", label=(mc.get("label") or "").upper(), t=mc["t"], t_sync=mc["t"],
-                 conf="high", before=3.0, after=3.0, role=mc.get("role", "other"), source="manual", phase=phase, confirmed=True)
+                 conf="high", before=mc.get("before", 3.0), after=mc.get("after", 3.0), role=mc.get("role", "other"), source="manual", phase=phase, confirmed=True)
         prev = old.get(idx)
         _keep_edits(c, prev, bool(prev))
         c.t = mc["t"]

@@ -11,14 +11,11 @@ JS = config.STATIC_DIR / "js"
 
 def test_every_route_has_a_screen_module():
     router = (JS / "main.js").read_text(encoding="utf-8")
-    routes = dict(re.findall(r"^\s+(\w+): \(\) => import\('\./(\w+)\.js'\)", router, re.M))
-    assert set(routes) == {"home", "import", "sheet", "sync", "review", "arrange", "export", "describe", "settings"}
-    for name, file in routes.items():
-        s = (JS / f"{file}.js").read_text(encoding="utf-8")
-        assert "export async function mount(" in s, name
+    assert "from './workspace.js'" in router
+    ws = (JS / "workspace.js").read_text(encoding="utf-8")
+    assert "export async function prepare(" in ws and "export async function mount(" in ws
     shell = (JS / "shell.js").read_text(encoding="utf-8")
     assert "/legacy/" not in shell and not (config.STATIC_DIR / "legacy").exists()  # the old interface is gone
-    assert "key: 'describe'" in shell  # six steps in the top bar
 
 
 def test_arrange_gets_the_text_each_clip_shows(tmp_data):

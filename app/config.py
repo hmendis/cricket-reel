@@ -83,6 +83,7 @@ DEFAULT_SETTINGS = {
     "model": "claude-opus-5-5",
     "clip_before": 1.0,
     "clip_after": 2.0,
+    "default_trans": "cut",
     "encoder": "auto",   # auto = Intel Quick Sync when it works, else libx264; "x264" = always software
     "matches_dir": "",   # "" = the default folder
     "auto_drop": {"dot": True, "ls": True, "nb": False},  # K2: these start as "not kept" in Review
@@ -200,8 +201,8 @@ def save_settings(changes: dict) -> dict:
     if s["model"] not in MODELS:
         raise ValueError(f"Unknown model {s['model']!r}")
     names = s.get("other_names") or []
-    if not isinstance(names, list) or len(names) > 2:
-        raise ValueError("Up to two other names.")
+    if not isinstance(names, list) or len(names) > 6:
+        raise ValueError("Up to six other names.")
     s["other_names"] = [str(n).strip()[:60] for n in names if str(n).strip()]
     dp = s.get("describe_prompts") or {}
     if not isinstance(dp, dict) or any(k not in DESCRIBE_PROMPTS or not isinstance(v, str) or len(v) > 6000 for k, v in dp.items()):
@@ -214,6 +215,8 @@ def save_settings(changes: dict) -> dict:
     s["standings_url"] = su[:500]
     if s["encoder"] not in ("auto", "x264"):
         raise ValueError("Encoder must be 'auto' or 'x264'")
+    if s.get("default_trans") not in ("cut", "fade", "slideleft", "slideup", "zoomin"):
+        raise ValueError("Transition must be cut, fade, slideleft, slideup or zoomin")
     if s.get("lens") not in LENSES:
         raise ValueError("Lens mode must be one of: " + ", ".join(LENSES))
     s["camera"] = str(s.get("camera") or "").strip()[:60] or DEFAULT_SETTINGS["camera"]
