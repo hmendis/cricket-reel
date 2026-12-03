@@ -2,7 +2,7 @@
 import numpy as np
 from fastapi.testclient import TestClient
 
-from app import celebrate, config, main, matches, reel
+from app import celebrate, config, main, matches, reel, sync_job
 from test_review import synced_match
 
 
@@ -76,3 +76,40 @@ def test_settings_other_names_limit_and_default_trans(tmp_data):
     arr = c.get(f"/api/matches/{mid}/arrange").json()
     assert arr["reel"]["trans"] == "zoomin"
     assert reel.of(matches.load(mid))["trans"] == "zoomin"
+
+
+def test_default_standings_url(tmp_data):
+    want = "https://springvale.spawtz.com/Leagues/Standings?SportId=0&VenueId=2&LeagueId=9&SeasonId=130&DivisionId=654"
+    assert config.DEFAULT_SETTINGS["standings_url"] == want
+    c = TestClient(main.app)
+    res = c.get("/api/status")
+    assert res.status_code == 200
+    assert res.json()["settings"]["standings_url"] == want
+
+
+def test_sync_stores_fielding_over1_flag(tmp_data, monkeypatch):
+    c = TestClient(main.app)
+    mid, _ = synced_match(c)
+    with matches.edit(mid) as m:
+        m["videos"] = [{"name": "a.mp4", "path": "a.mp4", "dur": 600.0}]
+    called = []
+    monkeypatch.setattr(sync_job, "run", lambda *a, **kw: called.append(a))
+    res = c.post(f"/api/matches/{mid}/sync", json={"batting_start": 45.0, "fielding_over1": 152.5})
+    assert res.status_code == 200
+    assert matches.load(mid)["fielding"]["flags"]["1"] == 152.5
+
+
+def test_review_includes_synced_celebration_clips_chronologically(tmp_data):
+    c = TestClient(main.app)
+    mid, res = synced_match(c)
+    res["created"] = "2099-01-02T00:00:00"
+    res["celebrations"] = [
+        {"t": 120.0, "dur": 2.4, "score": 0.9, "why": "loud appeal"},
+        {"t": 500.0, "dur": 3.0, "score": 0.8, "why": "big cheer"},
+    ]
+    config.write_json_atomic(matches.match_dir(mid) / "sync.json", res)
+    clips = c.get(f"/api/matches/{mid}/review").json()["clips"]
+    celebs = [x for x in clips if x["source"] == "celebration"]
+    assert len(celebs) == 2
+    assert celebs[0]["t"] == 120.0 and celebs[1]["t"] == 500.0
+    assert celebs[0]["index"] >= 3000 and celebs[1]["index"] > celebs[0]["index"]

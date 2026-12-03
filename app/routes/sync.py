@@ -15,6 +15,7 @@ router = APIRouter()
 
 class SyncIn(BaseModel):
     batting_start: float | None = None
+    fielding_over1: float | None = None
     sensitivity: float | None = None   # 0..1, higher keeps more (weaker) candidate sounds
 
 
@@ -28,6 +29,13 @@ def start_sync(match_id: str, body: SyncIn | None = None):
         raise HTTPException(400, "Check and save the score sheet first.")
     start = body.batting_start if body else None
     sens = body.sensitivity if body else None
+    if body and body.fielding_over1 is not None and body.fielding_over1 >= 0:
+        with matches.edit(match_id) as m2:
+            f = dict(m2.get("fielding") or {})
+            flags = dict(f.get("flags") or {})
+            flags["1"] = round(float(body.fielding_over1), 2)
+            f["flags"] = flags
+            m2["fielding"] = f
     _no_sync_running(match_id)
     job = jobs.start("sync", match_id, sync_job.STEPS, lambda j: sync_job.run(j, match_id, start, sens))
     return job.to_dict()

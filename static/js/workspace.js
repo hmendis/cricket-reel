@@ -13,6 +13,27 @@ const URL_RE = /^https?:\/\/([a-z0-9-]+)\.spawtz\.com\/\S*scoresheet\S*[?&]fixtu
 const desktopPicker = () => window.pywebview && window.pywebview.api && window.pywebview.api.pick_videos;
 const uid = () => Math.random().toString(16).slice(2, 10);
 
+function parseTimeInput(s) {
+  const txt = String(s || '').trim();
+  if (!txt) return null;
+  if (/^\d+(\.\d+)?$/.test(txt)) return Math.max(0, parseFloat(txt));
+  const parts = txt.split(':').map(Number);
+  if (parts.some(n => !isFinite(n) || n < 0)) return null;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return null;
+}
+
+function defaultOver1Str(m, ov, hl) {
+  const s = ov && ov.sync;
+  if (hl === 'bowlfield') {
+    const t = m && m.fielding && m.fielding.flags && m.fielding.flags['1'];
+    return t != null ? mmss(t, 0) : '';
+  }
+  const t = (m && m.sync_anchors && m.sync_anchors.first) ?? (s && s.batting_start);
+  return t != null ? mmss(t, 0) : '';
+}
+
 let W = null;
 
 function defaultStage(m, hashStep) {
@@ -73,8 +94,8 @@ export async function mount(main, { full, routeName, stage }) {
   const reel = studio.arr && studio.arr.reel ? studio.arr.reel : null;
   if (reel && reel.texts == null && studio.arr && studio.arr.texts) reel.texts = studio.arr.texts;
   const clips = (studio.rev && studio.rev.clips) || (m && m.clips) || [];
-  const firstIdx = reel && reel.entries.length ? reel.entries[0].index : (clips[0] ? clips[0].index : null);
-  const firstClip = clips.find(c => c.index === firstIdx) || clips[0] || null;
+  const sortedClips = clips.slice().sort((a, b) => a.t - b.t || a.index - b.index);
+  const firstClip = sortedClips[0] || clips[0] || null;
   const hl = m && m.highlights === 'bowlfield' ? 'bowlfield' : 'batting';
 
   W = {
@@ -103,6 +124,9 @@ export async function mount(main, { full, routeName, stage }) {
     advOpen: false,
     zones: true,
     zoomMode: 'full',
+    stripOrder: 'seq',
+    flagOver: 1,
+    over1Str: defaultOver1Str(m, studio.ov, hl),
     filter: 'all',
     selIndex: firstClip ? firstClip.index : null,
     playheadT: firstClip ? firstClip.t : 0,
@@ -203,16 +227,19 @@ function reelNumbers() {
 }
 
 function orderedClips() {
+  if (W.stripOrder === 'seq') {
+    return W.clips.slice().sort((a, b) => a.t - b.t || a.index - b.index);
+  }
   const nums = reelNumbers();
   const inReel = (W.reel ? W.reel.entries : []).map(e => clipBy(e.index)).filter(c => c && c.keep);
-  const rest = W.clips.filter(c => !nums.has(c.index));
+  const rest = W.clips.filter(c => !nums.has(c.index)).sort((a, b) => a.t - b.t || a.index - b.index);
   return [...inReel, ...rest];
 }
 
 function roleTag(c, num) {
   if (!num) return 'OFF';
   if (num === 1) return '#1 HOOK';
-  if (c.source === 'manual' && /CELEB/i.test(c.label || '')) return `#${num} CELEB`;
+  if (c.source === 'celebration' || (c.source === 'manual' && /CELEB/i.test(c.label || ''))) return `#${num} CELEB`;
   if (c.source === 'manual') return `#${num} CLIP`;
   if (exportOn(c)) return `#${num} ★`;
   return `#${num}`;
@@ -220,13 +247,14 @@ function roleTag(c, num) {
 
 function clipShort(c) {
   if (!c) return '';
-  if (c.source === 'manual') return c.label || 'CLIP';
+  if (c.source === 'celebration' || c.source === 'manual') return c.label || 'CLIP';
   if (c.wid) return (c.label.split('·').pop() || 'WICKET').trim();
   return (c.label || '').replace('BIG SHOT · ', '') || c.code || 'BALL';
 }
 
 function clipSub(c) {
   if (!c) return '';
+  if (c.source === 'celebration') return `${mmss(c.t, 1)} · ${c.label || 'Celebration'}`;
   if (c.source === 'manual') return `${mmss(c.t, 1)} · ${c.label || 'Custom clip'}`;
   const who = c.wid ? 'Fielding' : 'Batting';
   return `${c.over}.${c.ball} · ${clipShort(c)} · ${who}`;
@@ -310,6 +338,7 @@ function renderStage1() {
             <input class="inp" id="spawtzUrl" type="url" value="${esc(W.url)}" placeholder="Paste Spawtz scoresheet link…" autocomplete="off" spellcheck="false">
             ${(um || sc) ? `<span class="tick" title="Link recognised">✓</span>` : ''}
           </div>
+          ${(shell.status && shell.status.settings && shell.status.settings.standings_url) ? `<a class="btn sm ghost" href="${esc(shell.status.settings.standings_url)}" target="_blank" rel="noopener noreferrer" title="Open league standings to find the Scoresheet link">${ic('ext', 'sm')}Standings</a>` : ''}
         </div>
 
         <div class="setup-row" style="justify-content:flex-end">
@@ -317,6 +346,7 @@ function renderStage1() {
             <button type="button" data-focus="batting" aria-pressed="${W.highlights === 'batting'}">Batting</button>
             <button type="button" data-focus="bowlfield" aria-pressed="${W.highlights === 'bowlfield'}">Bowling + Fielding</button>
           </div>
+          <input class="inp mono" id="over1Inp" type="text" value="${esc(W.over1Str)}" placeholder="Over 1 (e.g. 2:30)" title="Optional: manual start time of Over 1 before syncing" style="width:140px;height:34px;font-size:12px">
           <button class="btn primary" id="syncBtn" type="button" ${readySync ? '' : 'disabled'}>${W.syncJob ? '<span class="spin"></span>Syncing…' : 'Sync Match →'}</button>
         </div>
       </div>
@@ -411,11 +441,16 @@ function renderStage2() {
           </div>
         </div>
         <div class="stage-bar-r">
+          <div class="seg" role="group" aria-label="Clip order">
+            <button type="button" data-strip-order="seq" aria-pressed="${W.stripOrder === 'seq'}">Sequential</button>
+            <button type="button" data-strip-order="reel" aria-pressed="${W.stripOrder === 'reel'}">Reel Order</button>
+          </div>
           <button class="btn sm" id="findCelebBtn" type="button">${ic('star', 'sm')}<span>Find Celebrations</span></button>
           <button class="btn sm ghost" id="collapseStudioBtn" type="button">Collapse ▴</button>
           <div style="position:relative">
             <button class="btn icon sm subtle" id="studioMoreBtn" type="button" title="More actions">⋯</button>
-            <div class="match-menu hidden" id="studioMoreMenu" style="left:auto;right:0;width:200px">
+            <div class="match-menu hidden" id="studioMoreMenu" style="left:auto;right:0;width:210px">
+              <button class="match-opt" id="seqResetBtn" type="button">Reset reel to 1..N match order</button>
               <button class="match-opt" id="resyncAllBtn" type="button">Re-sync match audio</button>
               <button class="match-opt" id="resyncFixesBtn" type="button">Re-sync with my fixes</button>
               <button class="match-opt" id="toggleBulkBtn" type="button">Toggle bulk select</button>
@@ -436,7 +471,14 @@ function renderStage2() {
             </div>
             <span class="mono muted" id="tlRangeLbl"></span>
           </div>
-          <button class="btn sm subtle" id="toggleScMapBtn" type="button">Scorecard Map · ${W.mapMode === 'bowlfield' ? 'Bowling + Fielding' : 'Batting'} ${W.scMapOpen ? '▴' : '▾'}</button>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            ${W.highlights !== 'bowlfield' ? `<button class="btn sm subtle" id="setOver1Btn" type="button" title="Set your first shot / Over 1 at the playhead and re-sync forward">Set Over 1 at Playhead</button>` : ''}
+            ${(W.ov && W.ov.sync && W.ov.sync.fielding) || W.highlights === 'bowlfield' ? `<div style="display:inline-flex;align-items:center;gap:4px">
+              <select class="inp mono" id="flagOverSel" style="width:78px;height:30px;font-size:11.5px;padding:0 6px">${Array.from({ length: 16 }, (_, i) => `<option value="${i + 1}" ${W.flagOver === i + 1 ? 'selected' : ''}>Ov ${i + 1}</option>`).join('')}</select>
+              <button class="btn sm subtle" id="flagOverBtn" type="button" title="Flag this over start at the playhead and re-spread overs">Flag Over at Playhead</button>
+            </div>` : ''}
+            <button class="btn sm subtle" id="toggleScMapBtn" type="button">Scorecard Map · ${W.mapMode === 'bowlfield' ? 'Bowling + Fielding' : 'Batting'} ${W.scMapOpen ? '▴' : '▾'}</button>
+          </div>
         </div>
         <div class="tl-box" id="tlBox">
           <canvas id="wfCanvas"></canvas>
@@ -517,7 +559,8 @@ function celebTrayHtml() {
 
 function scorecardMapHtml() {
   const sc = W.scorecard;
-  const dels = (W.ov && W.ov.sync && W.ov.sync.deliveries) || [];
+  const syncRes = (W.ov && W.ov.sync) || {};
+  const dels = syncRes.deliveries || [];
   let cards = '';
   if (W.mapMode === 'batting' && sc) {
     cards = sc.overs.map(ov => {
@@ -526,42 +569,59 @@ function scorecardMapHtml() {
       const t1 = ovDels.length ? Math.max(...ovDels.map(d => d.t)) : null;
       const win = t0 != null ? `${mmss(t0, 0)}–${mmss(t1, 0)}` : 'unmapped';
       return `<div class="scmap-over">
-        <div class="scmap-over-h"><span class="truncate">Over ${ov.number} · ${esc(ov.bowler || '')}</span><span class="mono muted">${win}</span></div>
-        ${ov.balls.map(b => {
+        <div class="scmap-over-h"><span class="truncate">Over ${ov.number} · ${esc(ov.bowler || '')}</span>${t0 != null ? `<button type="button" class="btn sm ghost" data-jump-t="${t0}" style="height:20px;padding:0 5px;font:600 10.5px var(--mono)">${win}</button>` : `<span class="mono muted">${win}</span>`}</div>
+        ${ov.balls.map((b, bi) => {
+          const ballNo = bi + 1;
+          const del = dels.find(d => d.over === ov.number && d.ball === ballNo);
+          const c = del ? (clipBy(del.index) || W.clips.find(x => x.source === 'sheet' && !x.wid && x.over === ov.number && x.ball === ballNo))
+            : W.clips.find(x => x.source === 'sheet' && !x.wid && x.over === ov.number && x.ball === ballNo);
+          const bt = c ? c.t : (del && del.t != null ? del.t : null);
           if (b.facer !== 'me') {
-            return `<div class="scmap-partner"><span><span class="mono">${ov.number}.${b.ball}</span> · Partner</span><span class="mono">${esc(b.code)}</span></div>`;
+            return bt != null
+              ? `<button type="button" class="scmap-ball" data-jump-t="${bt}" style="background:transparent;color:var(--muted)"><span class="truncate"><span class="mono">${ov.number}.${ballNo}</span> · Partner · ${esc(b.code)}</span><span class="mono">${mmss(bt, 1)}</span></button>`
+              : `<div class="scmap-partner"><span><span class="mono">${ov.number}.${ballNo}</span> · Partner</span><span class="mono">${esc(b.code)}</span></div>`;
           }
-          const c = W.clips.find(x => x.source !== 'manual' && !x.wid && x.over === ov.number && x.ball === b.ball);
           const sel = c && c.index === W.selIndex;
           const warn = c && needsCheck(c);
-          return `<button type="button" class="scmap-ball ${sel ? 'sel' : warn ? 'warn' : ''}" ${c ? `data-jump-clip="${c.index}"` : ''}>
-            <span class="truncate"><span class="mono">${ov.number}.${b.ball}</span> · ${esc(b.code)}${warn ? ' !' : ''}</span>
-            <span class="mono">${c ? mmss(c.t, 1) : '–'}</span>
+          return `<button type="button" class="scmap-ball ${sel ? 'sel' : warn ? 'warn' : ''}" ${c ? `data-jump-clip="${c.index}"` : bt != null ? `data-jump-t="${bt}"` : ''}>
+            <span class="truncate"><span class="mono">${ov.number}.${ballNo}</span> · ${esc(b.code)}${warn ? ' !' : ''}</span>
+            <span class="mono">${bt != null ? mmss(bt, 1) : '–'}</span>
           </button>`;
         }).join('')}
       </div>`;
     }).join('');
   } else {
-    const fClips = W.clips.filter(c => c.phase === 'fielding' || c.role === 'bowling' || c.role === 'fielding');
-    const byOver = new Map();
-    fClips.forEach(c => {
-      const k = c.over || 0;
-      if (!byOver.has(k)) byOver.set(k, []);
-      byOver.get(k).push(c);
-    });
-    const f = W.ov && W.ov.sync && W.ov.sync.fielding;
-    const fWin = f && f.range ? `${mmss(f.range[0], 0)}–${mmss(f.range[1], 0)}` : '';
-    cards = [...byOver.entries()].map(([ovNo, xs]) => `<div class="scmap-over">
-      <div class="scmap-over-h"><span>${ovNo ? `Over ${ovNo}` : 'Fielding'}</span><span class="mono muted">${fWin}</span></div>
-      ${xs.map(c => {
+    const f = syncRes.fielding;
+    const fOvers = (f && f.overs) || [];
+    const fWkts = (f && f.wickets) || [];
+    if (fOvers.length) {
+      cards = fOvers.map(o => {
+        const ow = fWkts.filter(w => w.over === o.n);
+        const win = `${mmss(o.s, 0)}–${mmss(o.s + o.len, 0)}`;
+        return `<div class="scmap-over">
+          <div class="scmap-over-h"><span class="truncate">Over ${o.n}${o.set ? ' (flagged)' : ''}</span><button type="button" class="btn sm ghost" data-jump-t="${o.s}" style="height:20px;padding:0 5px;font:600 10.5px var(--mono)">${win}</button></div>
+          ${ow.length ? ow.map(w => {
+            const c = W.clips.find(x => x.wid === w.id);
+            const sel = c && c.index === W.selIndex;
+            const warn = c ? needsCheck(c) : w.conf !== 'confirmed';
+            return `<button type="button" class="scmap-ball ${sel ? 'sel' : warn ? 'warn' : ''}" ${c ? `data-jump-clip="${c.index}"` : `data-jump-t="${w.t}"`}>
+              <span class="truncate"><span class="mono">${esc(w.id)}</span> · ${esc(w.how || w.code)}${warn ? ' !' : ''}</span>
+              <span class="mono">${mmss(c ? c.t : w.t, 1)}</span>
+            </button>`;
+          }).join('') : `<div class="scmap-partner"><span>No wickets</span><span class="mono">${mmss(o.s, 0)}</span></div>`}
+        </div>`;
+      }).join('');
+    } else {
+      const fClips = W.clips.filter(c => c.phase === 'fielding' || c.role === 'bowling' || c.role === 'fielding');
+      cards = fClips.map(c => {
         const sel = c.index === W.selIndex;
         const warn = needsCheck(c);
         return `<button type="button" class="scmap-ball ${sel ? 'sel' : warn ? 'warn' : ''}" data-jump-clip="${c.index}">
-          <span class="truncate"><span class="mono">${ovNo ? `${c.over}.${c.ball}` : 'CLIP'}</span> · ${esc(clipShort(c))}${warn ? ' !' : ''}</span>
+          <span class="truncate"><span class="mono">${c.over ? `${c.over}.${c.ball}` : 'CLIP'}</span> · ${esc(clipShort(c))}${warn ? ' !' : ''}</span>
           <span class="mono">${mmss(c.t, 1)}</span>
         </button>`;
-      }).join('')}
-    </div>`).join('') || `<div class="cap muted">No bowling or fielding wickets mapped for this match.</div>`;
+      }).join('') || `<div class="cap muted">No bowling or fielding overs mapped for this match.</div>`;
+    }
   }
   return `<div class="scmap">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
@@ -618,23 +678,59 @@ function drawTimeline() {
   }
 
   const c = curClip();
+  const syncRes = (W.ov && W.ov.sync) || {};
+  const slots = syncRes.slots || [];
+  const dels = syncRes.deliveries || [];
+  const fld = syncRes.fielding || null;
+  const xp = t => ((t - minT) / span) * 100;
+  const inR = t => t != null && t >= minT && t <= maxT;
+
+  // Batting over bands + labels
+  const bandsHtml = slots.map((s, i) => {
+    const a = Math.max(minT, s.start), b = Math.min(maxT, s.end);
+    if (b <= a) return '';
+    return `<div class="tl-band ${i % 2 ? 'alt' : ''}" style="left:${xp(a)}%;width:${xp(b) - xp(a)}%"></div>${inR(s.start) ? `<span class="tl-ovlbl" style="left:${xp(s.start)}%">Over ${s.over}</span>` : ''}`;
+  }).join('');
+
+  // Partner / fielding ball ticks across overs
+  const partnerTicks = dels.filter(d => d.facer !== 'me' && inR(d.t)).map(d =>
+    `<span class="tl-balltick" style="left:${xp(d.t)}%" title="Over ${d.over}.${d.ball} · Partner · ${mmss(d.t, 1)}"></span>`
+  ).join('');
+
+  let fieldHtml = '';
+  if (fld) {
+    const inn = W.scorecard && (W.scorecard.innings || []).find(i => i.side === 'fielding');
+    fieldHtml += (fld.overs || []).filter(o => inR(o.s)).map(o =>
+      `<button type="button" class="tl-ovflag ${o.set ? 'set' : ''}" data-tl-ov="${o.s}" data-tl-ovn="${o.n}" style="left:${xp(o.s)}%" title="Over ${o.n} (${o.set ? 'flagged' : 'estimated'}) · ${mmss(o.s, 0)}"><span>O${o.n}</span><i></i></button>`
+    ).join('');
+    fieldHtml += (fld.overs || []).flatMap(o => {
+      const io = inn && inn.overs && inn.overs.find(x => x.number === o.n);
+      const nb = io ? io.balls.length : 6;
+      return Array.from({ length: nb }, (_, k) => {
+        const bt = o.s + (k + 0.65) * o.len / Math.max(1, nb);
+        const isW = (fld.wickets || []).some(w => w.over === o.n && w.ball === k + 1);
+        return inR(bt) ? `<span class="tl-balltick ${isW ? 'w' : ''}" style="left:${xp(bt)}%" title="Fielding ${o.n}.${k + 1} · ${mmss(bt, 0)}"></span>` : '';
+      });
+    }).join('');
+  }
+
   const markersHtml = W.clips.map(clip => {
-    if (clip.t < minT || clip.t > maxT) return '';
-    const pct = ((clip.t - minT) / span) * 100;
+    if (!inR(clip.t)) return '';
+    const pct = xp(clip.t);
     const isSel = clip.index === W.selIndex;
     const warn = needsCheck(clip);
-    const special = clip.source === 'manual';
-    const sym = special ? (/CELEB/i.test(clip.label || '') ? '✦' : '+') : `${clip.over}.${clip.ball}`;
+    const special = clip.source === 'manual' || clip.source === 'celebration';
+    const sym = clip.source === 'celebration' ? '✦' : clip.source === 'manual' ? '+' : `${clip.over}.${clip.ball}`;
     return `<button type="button" class="tl-mk ${isSel ? 'sel' : warn ? 'warn' : special ? 'special' : ''}" data-tl-clip="${clip.index}" style="left:${pct}%"><span class="tag">${esc(sym)}${warn ? '!' : ''}</span><span class="stem"></span></button>`;
   }).join('');
 
   let phHtml = '';
-  if (W.playheadT >= minT && W.playheadT <= maxT) {
-    const pct = ((W.playheadT - minT) / span) * 100;
+  if (inR(W.playheadT)) {
+    const pct = xp(W.playheadT);
     const moved = c && Math.abs(W.playheadT - c.t) > 0.03;
     phHtml = `<div class="tl-ph ${moved ? 'moved' : ''}" style="left:${pct}%"><i></i><b></b></div>`;
   }
-  mk.innerHTML = markersHtml + phHtml;
+  mk.innerHTML = bandsHtml + partnerTicks + fieldHtml + markersHtml + phHtml;
 }
 
 function drawClipStrip() {
@@ -652,16 +748,16 @@ function drawClipStrip() {
   }
   strip.innerHTML = list.map(c => {
     const num = nums.get(c.index);
-    const tag = roleTag(c, num);
     const sel = c.index === W.selIndex;
     const warn = needsCheck(c);
     const checked = W.bulk.has(c.index);
-    const isSpecial = c.source === 'manual';
-    const numCls = !num ? 'off' : num === 1 ? 'hook' : isSpecial ? 'special' : '';
+    const isCeleb = c.source === 'celebration' || (c.source === 'manual' && /CELEB/i.test(c.label || ''));
+    const isManual = c.source === 'manual';
+    const ballTxt = isCeleb ? '✦ CELEB' : isManual ? '+ CLIP' : `${c.over}.${c.ball}`;
     return `<div class="clip-card ${sel ? 'is-selected' : ''} ${warn ? 'is-warn' : ''} ${c.keep ? '' : 'is-off'} ${checked ? 'is-checked' : ''}" data-cid="${c.index}">
       <div class="cc-top">
-        <span class="cc-num ${numCls}">${esc(tag)}</span>
-        ${warn ? '<span class="cc-chk">CHECK</span>' : `<span class="mono" style="font-size:10px;color:var(--faint)">${isSpecial ? (/CELEB/i.test(c.label || '') ? '✦' : '+') : `${c.over}.${c.ball}`}</span>`}
+        ${c.keep ? `<input type="number" min="1" class="cc-seq ${num === 1 ? 'hook' : ''}" data-seq-clip="${c.index}" value="${num || ''}" placeholder="–" title="Reel sequence number (1 = Hook)">` : `<span class="cc-num off">OFF</span>`}
+        ${warn ? '<span class="cc-chk">CHECK</span>' : `<span class="mono" style="font-size:10px;color:${isCeleb ? 'var(--primary-soft-text)' : 'var(--faint)'}">${ballTxt}</span>`}
       </div>
       <div class="cc-thumb">
         <img src="/api/matches/${enc(W.id)}/thumb/${Math.max(0, Math.floor(c.t))}" alt="" loading="lazy" onerror="this.style.display='none'">
@@ -698,6 +794,7 @@ function drawInspector() {
     <div class="insp-head">
       <div class="insp-id">
         <span class="cc-num ${isHook ? 'hook' : !num ? 'off' : ''}" style="font-size:11.5px;padding:3px 8px">${esc(tag)}</span>
+        ${c.keep ? `<input type="number" min="1" class="seq-inp" id="inspSeqInp" value="${num || ''}" placeholder="#" title="Type reel position 1, 2, 3, 4…">` : ''}
         <strong class="truncate" style="font-size:13.5px">${esc(clipSub(c))}</strong>
         <span class="cap mono muted" style="flex:none">Contact ${mmss(c.t, 1)}</span>
       </div>
@@ -725,6 +822,7 @@ function drawInspector() {
       </div>
       <div class="contact-row">
         <button type="button" class="btn primary" id="setContactBtn">Set Contact at Playhead</button>
+        ${c.source === 'sheet' && !c.wid ? `<button type="button" class="btn" id="pinOverBtn" title="Pin this ball at the playhead and re-sync the rest of Over ${c.over}">Pin &amp; Re-sync Over ${c.over}</button>` : ''}
         <div class="nudge-grid">
           ${[-10, -5, -1, -FRAME, FRAME, 1, 5, 10].map(d => `<button type="button" class="btn ${Math.abs(d) < 0.1 ? '' : 'subtle'}" data-nudge="${d}">${d === -FRAME ? '−1f' : d === FRAME ? '+1f' : (d > 0 ? '+' + d : '−' + Math.abs(d)) + 's'}</button>`).join('')}
         </div>
@@ -972,15 +1070,28 @@ async function addVideos(files) {
   }
 }
 
-async function runSync() {
+async function runSync(extra = {}) {
   try {
     await ensureMatch();
     if (!W.scorecard && URL_RE.test(W.url.trim())) await importSpawtzUrl(W.url.trim());
     if (W.scorecard) await api('PUT', `/api/matches/${enc(W.id)}/scorecard`, { scorecard: W.scorecard, confirm: true });
-    const j = await api('POST', `/api/matches/${enc(W.id)}/sync`, {});
+    const over1 = parseTimeInput(W.over1Str);
+    const body = { ...extra };
+    if (W.highlights === 'bowlfield') {
+      if (over1 != null && body.fielding_over1 == null) body.fielding_over1 = over1;
+    } else if (over1 != null && body.batting_start == null) {
+      body.batting_start = over1;
+    }
+    const j = await api('POST', `/api/matches/${enc(W.id)}/sync`, body);
     kickJobs();
     watchSyncJob(j);
   } catch (e) { toastErr(e); }
+}
+
+function resetSequentialEntries() {
+  if (!W.reel) return;
+  const kept = W.clips.filter(c => c.keep).sort((a, b) => a.t - b.t || a.index - b.index);
+  W.reel.entries = kept.map(c => ({ uid: uid(), index: c.index }));
 }
 
 function watchSyncJob(j) {
@@ -999,8 +1110,13 @@ function watchSyncJob(j) {
       W.ov = studio.ov; W.clips = (studio.rev && studio.rev.clips) || [];
       W.reel = studio.arr && studio.arr.reel;
       if (W.reel && W.reel.texts == null && studio.arr && studio.arr.texts) W.reel.texts = studio.arr.texts;
+      if (W.reel) {
+        resetSequentialEntries();
+        W.saveReel.queue();
+      }
       W.exp = studio.exp; W.desc = studio.desc; W.wave = studio.wave;
-      const first = (W.reel && W.reel.entries[0] && clipBy(W.reel.entries[0].index)) || W.clips[0];
+      W.over1Str = defaultOver1Str(W.match, W.ov, W.highlights);
+      const first = orderedClips()[0] || W.clips[0];
       W.selIndex = first ? first.index : null;
       W.playheadT = first ? first.t : 0;
       W.stage = 2;
@@ -1008,7 +1124,7 @@ function watchSyncJob(j) {
       renderAll();
       await loadExportPlan();
       $('#sec-studio')?.scrollIntoView({ behavior: 'smooth' });
-      toast(`Synced · ${W.clips.length} clips ready`);
+      toast(`Synced · ${W.clips.length} clips ready in sequence`);
     } else if (x.status === 'failed') {
       toastErr(new Error(x.error || 'Sync failed'));
     }
@@ -1045,10 +1161,81 @@ async function setContactAtPlayhead() {
   if (c.source === 'manual') {
     const mid = `m${c.index - 2000}`;
     api('PUT', `/api/matches/${enc(W.id)}/manual-clips/${enc(mid)}`, { t: c.t }).catch(() => {});
+  } else if (c.wid) {
+    try {
+      W.ov = await api('PUT', `/api/matches/${enc(W.id)}/fielding/wicket`, { id: c.wid, t: c.t });
+      const rev = await api('GET', `/api/matches/${enc(W.id)}/review`);
+      W.clips = rev.clips;
+    } catch (e) { /* keep local clip edit */ }
   }
   W.saveClips.queue();
   renderStage2();
   showUndoToast(`Contact set to ${mmss(c.t, 1)}`);
+}
+
+async function pinAndRealignOver() {
+  const c = curClip();
+  if (!c || c.source !== 'sheet' || c.wid || !W.id) return;
+  const t = +W.playheadT.toFixed(2);
+  try {
+    await W.saveClips.flush();
+    W.ov = await api('POST', `/api/matches/${enc(W.id)}/sync/pin`, { index: c.index, t });
+    const rev = await api('GET', `/api/matches/${enc(W.id)}/review`);
+    W.clips = rev.clips;
+    const updated = clipBy(c.index);
+    if (updated) { updated.edited = true; updated.confirmed = true; W.playheadT = updated.t; W.saveClips.queue(); }
+    renderStage2();
+    toast(`Pinned ${c.over}.${c.ball} and re-aligned Over ${c.over}`);
+  } catch (e) { toastErr(e); }
+}
+
+async function setOver1AndResync() {
+  if (!W.id) return;
+  const t = +W.playheadT.toFixed(2);
+  try {
+    await api('PUT', `/api/matches/${enc(W.id)}/sync/anchors`, { first: t });
+    W.over1Str = mmss(t, 0);
+    await runSync({ batting_start: Math.max(0, t - 5) });
+  } catch (e) { toastErr(e); }
+}
+
+async function flagFieldingOver(overNo) {
+  if (!W.id) return;
+  const t = +W.playheadT.toFixed(2);
+  try {
+    W.ov = await api('PUT', `/api/matches/${enc(W.id)}/fielding/flag`, { over: overNo, t });
+    const rev = await api('GET', `/api/matches/${enc(W.id)}/review`);
+    W.clips = rev.clips;
+    renderStage2();
+    toast(`Flagged Over ${overNo} at ${mmss(t, 1)} and re-spread overs`);
+  } catch (e) { toastErr(e); }
+}
+
+function setClipSequence(index, pos1) {
+  const c = clipBy(index);
+  if (!c || !W.reel) return;
+  const n = Math.max(1, Math.round(Number(pos1)));
+  if (!isFinite(n)) return;
+  pushUndo('Set clip number');
+  c.keep = true;
+  const entry = W.reel.entries.find(e => e.index === index) || { uid: uid(), index };
+  const rest = W.reel.entries.filter(e => e.index !== index);
+  const slot = clamp(n - 1, 0, rest.length);
+  rest.splice(slot, 0, entry);
+  W.reel.entries = rest;
+  W.saveClips.queue();
+  W.saveReel.queue();
+  renderStage2();
+  renderStage3();
+  showUndoToast(`#${slot + 1} · ${clipShort(c)}`);
+}
+
+function jumpToTime(t) {
+  if (t == null || !isFinite(t)) return;
+  W.playheadT = clamp(+Number(t).toFixed(2), 0, dur());
+  drawTimeline();
+  drawInspector();
+  syncVideoSeek(W.playheadT);
 }
 
 function selectClip(index) {
@@ -1156,6 +1343,9 @@ function bind() {
   main.addEventListener('change', async e => {
     const t = e.target;
     if (t.id === 'vfile') { addVideos([...t.files]); t.value = ''; }
+    else if (t.id === 'flagOverSel') { W.flagOver = +t.value || 1; }
+    else if (t.dataset && t.dataset.seqClip != null) { setClipSequence(+t.dataset.seqClip, t.value); }
+    else if (t.id === 'inspSeqInp') { setClipSequence(W.selIndex, t.value); }
     else if (t.id === 'safeZoneChk') { W.zones = t.checked; refreshVideoStage(); }
     else if (t.id === 'showTextChk') {
       const c = curClip(); if (!c || !W.reel) return;
@@ -1183,6 +1373,8 @@ function bind() {
       if (!um) $('.tick', wrap)?.remove();
       const sb = $('#syncBtn');
       if (sb) sb.disabled = !((W.match && W.match.videos.length) && (W.scorecard || um));
+    } else if (t.id === 'over1Inp') {
+      W.over1Str = t.value;
     } else if (t.id === 'clipTextInp') {
       const c = curClip(); if (!c) return;
       const ts = clipTextItems(c);
@@ -1194,6 +1386,9 @@ function bind() {
     if (e.target.id === 'spawtzUrl' && e.key === 'Enter') {
       e.preventDefault();
       importSpawtzUrl(e.target.value.trim());
+    } else if ((e.target.id === 'inspSeqInp' || (e.target.dataset && e.target.dataset.seqClip != null)) && e.key === 'Enter') {
+      e.preventDefault();
+      e.target.blur();
     }
   });
 
@@ -1229,6 +1424,7 @@ function bind() {
     if (focusBtn) {
       W.highlights = focusBtn.dataset.focus;
       W.mapMode = W.highlights;
+      W.over1Str = defaultOver1Str(W.match, W.ov, W.highlights);
       if (W.id) {
         const full = await api('PATCH', `/api/matches/${enc(W.id)}`, { highlights: W.highlights }).catch(() => null);
         if (full) { W.match = full.match; shell.match = full.match; }
@@ -1274,6 +1470,16 @@ function bind() {
     if (t.closest('#collapseStudioBtn') || t.closest('#expandStudioBtn')) { W.studioCollapsed = !W.studioCollapsed; renderStage2(); return; }
     if (t.closest('#studioMoreBtn')) { e.stopPropagation(); $('#studioMoreMenu')?.classList.toggle('hidden'); return; }
     if (!t.closest('#studioMoreMenu')) $('#studioMoreMenu')?.classList.add('hidden');
+    if (t.closest('#seqResetBtn')) {
+      $('#studioMoreMenu')?.classList.add('hidden');
+      if (W.reel) { pushUndo('Reset sequential order'); resetSequentialEntries(); W.saveReel.queue(); renderStage2(); renderStage3(); showUndoToast('Reset to 1..N match order'); }
+      return;
+    }
+    const stripOrderBtn = t.closest('[data-strip-order]');
+    if (stripOrderBtn) { W.stripOrder = stripOrderBtn.dataset.stripOrder; renderStage2(); return; }
+    if (t.closest('#setOver1Btn')) { await setOver1AndResync(); return; }
+    if (t.closest('#flagOverBtn')) { await flagFieldingOver(W.flagOver || 1); return; }
+    if (t.closest('#pinOverBtn')) { await pinAndRealignOver(); return; }
     if (t.closest('#resyncAllBtn')) { $('#studioMoreMenu')?.classList.add('hidden'); await runSync(); return; }
     if (t.closest('#resyncFixesBtn')) {
       $('#studioMoreMenu')?.classList.add('hidden');
@@ -1336,9 +1542,13 @@ function bind() {
     if (mapModeBtn) { W.mapMode = mapModeBtn.dataset.mapmode; renderStage2(); return; }
     const jumpBall = t.closest('[data-jump-clip]');
     if (jumpBall) { selectClip(+jumpBall.dataset.jumpClip); return; }
+    const jumpTBtn = t.closest('[data-jump-t]');
+    if (jumpTBtn) { jumpToTime(parseFloat(jumpTBtn.dataset.jumpT)); return; }
 
     const tlMk = t.closest('[data-tl-clip]');
     if (tlMk) { selectClip(+tlMk.dataset.tlClip); return; }
+    const tlOvBtn = t.closest('[data-tl-ov]');
+    if (tlOvBtn) { jumpToTime(parseFloat(tlOvBtn.dataset.tlOv)); return; }
     const tlBox = t.closest('#tlBox');
     if (tlBox) {
       const rect = tlBox.getBoundingClientRect();
@@ -1369,6 +1579,7 @@ function bind() {
     }
     const card = t.closest('.clip-card');
     if (card) {
+      if (t.closest('.cc-seq')) return;
       const id = +card.dataset.cid;
       if (e.shiftKey) {
         if (W.bulk.has(id)) W.bulk.delete(id); else W.bulk.add(id);

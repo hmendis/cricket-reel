@@ -150,6 +150,9 @@ function settingsDrawerHtml() {
       </div>
 
       <div class="drawer-sec">
+        <label class="field" style="margin:0"><span>Standings URL (Spawtz)</span>
+          <input class="inp mono" id="stStandings" type="url" value="${esc(s.standings_url || '')}" placeholder="https://…" style="font-size:11.5px">
+        </label>
         <label class="field" style="margin:0"><span>Venue (for captions)</span>
           <input class="inp" id="stVenue" type="text" value="${esc(s.venue || '')}" placeholder="e.g. Box Hill Indoor Sports">
         </label>
@@ -358,6 +361,7 @@ export function bindShell() {
     else if (t.id === 'stEncoder') await saveSettingPatch({ encoder: t.value }, 'Encoder saved');
     else if (t.id === 'stBefore') await saveSettingPatch({ clip_before: Math.max(0.2, Math.min(10, parseFloat(t.value) || 1.0)) }, 'Default before saved');
     else if (t.id === 'stAfter') await saveSettingPatch({ clip_after: Math.max(0.2, Math.min(10, parseFloat(t.value) || 2.0)) }, 'Default after saved');
+    else if (t.id === 'stStandings') await saveSettingPatch({ standings_url: t.value.trim() }, 'Standings link saved');
     else if (t.id === 'stVenue') await saveSettingPatch({ venue: t.value.trim() }, 'Venue saved');
     else if (t.id === 'stMatchesDir') await saveSettingPatch({ matches_dir: t.value.trim() }, 'Matches folder saved');
   });

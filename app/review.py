@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from . import config, matches
 
 
-WICKET_BASE, MANUAL_BASE = 1000, 2000   # 2.1: clip indexes for wickets in the field and clips added in Sync
+WICKET_BASE, MANUAL_BASE, CELEB_BASE = 1000, 2000, 3000   # 2.1: clip indexes for wickets, added clips and celebrations
 
 
 class Clip(BaseModel):
@@ -133,6 +133,24 @@ def manual_clips(match: dict, sync: dict, old: dict) -> list[dict]:
     return out
 
 
+def celebration_clips(match: dict, sync: dict, old: dict) -> list[dict]:
+    """Celebrations detected during sync, ready in chronological order alongside the balls."""
+    f = sync.get("fielding") or {}
+    role = "fielding" if match.get("highlights") == "bowlfield" else "batting"
+    out = []
+    for k, ce in enumerate(sync.get("celebrations") or []):
+        idx = CELEB_BASE + k
+        dur = float(ce.get("dur") or 2.5)
+        phase = "fielding" if f and f.get("range") and f["range"][0] <= ce["t"] < f["range"][1] else "batting"
+        c = Clip(index=idx, over=0, ball=0, code="", kind="manual", label=(ce.get("label") or "CELEBRATION").upper(),
+                 t=ce["t"], t_sync=ce["t"], conf="high", before=round(dur * 0.4, 1), after=round(dur * 0.6, 1),
+                 role=role, source="celebration", phase=phase, confirmed=True, keep=True)
+        prev = old.get(idx)
+        _keep_edits(c, prev, bool(prev) and prev.get("source") == "celebration")
+        out.append(c.model_dump())
+    return out
+
+
 def clips_key(match: dict, sync: dict) -> str:
     """Changes when anything the clips are built from changes: the sync, the fielding phase, the clips I added,
     the catches I marked."""
@@ -140,7 +158,7 @@ def clips_key(match: dict, sync: dict) -> str:
     import json as _json
     f = sync.get("fielding") or {}
     raw = _json.dumps([sync.get("created"), [(w["id"], w["t"], w["conf"]) for w in f.get("wickets") or []],
-                       match.get("manual_clips") or [], sorted(match.get("my_catches") or [])], sort_keys=True)
+                       sync.get("celebrations") or [], match.get("manual_clips") or [], sorted(match.get("my_catches") or [])], sort_keys=True)
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
 
@@ -166,7 +184,7 @@ def build(match: dict, sync: dict) -> list[dict]:
             if prev.get("edited") or prev.get("confirmed"):
                 c.t, c.edited, c.confirmed = prev["t"], prev.get("edited", False), prev.get("confirmed", False)
         out.append(c.model_dump())
-    return out + wicket_clips(match, sync, old) + manual_clips(match, sync, old)
+    return out + wicket_clips(match, sync, old) + manual_clips(match, sync, old) + celebration_clips(match, sync, old)
 
 
 def load(match_id: str) -> dict:

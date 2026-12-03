@@ -63,6 +63,7 @@ def run(job, match_id: str, batting_start: float | None, sensitivity: float | No
     if not do_bat:
         result = sync.no_batting(state["duration"])
         result["signature"], result["fielding"] = state["signature"], fblock
+        result["celebrations"] = _sync_celebrations(d, state, [w["t"] for w in (fblock or {}).get("wickets") or []])
         config.write_json_atomic(d / "sync.json", result)
         with matches.edit(match_id) as m:
             matches.advance(m, "synced")
@@ -86,10 +87,20 @@ def run(job, match_id: str, batting_start: float | None, sensitivity: float | No
     result["signature"] = state["signature"]
     result["fielding"] = fblock
     result["sensitivity"] = params.get("sensitivity", hits.DEFAULTS["sensitivity"])
+    moment_ts = [x["t"] for x in result.get("deliveries") or [] if x.get("t") is not None] + [w["t"] for w in (fblock or {}).get("wickets") or []]
+    result["celebrations"] = _sync_celebrations(d, state, moment_ts)
     config.write_json_atomic(d / "sync.json", result)
     with matches.edit(match_id) as m:
         matches.advance(m, "synced" if result["ok"] else "sync")
     return {"ok": result["ok"], "error": result["error"], "stats": result.get("stats"), "fielding": fblock["counts"] if fblock else None}
+
+
+def _sync_celebrations(d, state: dict, moment_ts: list[float]) -> list[dict]:
+    """Find celebration clips between moments during sync, when audio is available."""
+    if not state.get("signature") or not (d / "work" / "audio.wav").exists():
+        return []
+    F = celebrate.load_or_compute(d / "work", state["signature"], state.get("motion_fps", 10))
+    return [ce for ce in celebrate.find_all(F) if all(abs(ce["t"] - mt) >= 5.0 for mt in moment_ts)]
 
 
 def field_block(d, m: dict, sc: dict, state: dict) -> dict:

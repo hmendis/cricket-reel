@@ -7,9 +7,12 @@ read = lambda f: (JS / f).read_text(encoding="utf-8")  # noqa: E731
 
 def test_workspace_has_consolidated_controls():
     ws = "\n".join(l for l in read("workspace.js").splitlines() if not l.lstrip().startswith("//"))
+    css = (config.STATIC_DIR / "styles.css").read_text(encoding="utf-8")
     for must in ("reelKinds", "export_clip", "Find Celebrations", "Set Contact at Playhead",
-                 "Scorecard Map", "+ Add 3.5s Clip at Playhead", "sticky"):
-        assert must in ws or must in (config.STATIC_DIR / "styles.css").read_text(encoding="utf-8"), must
+                 "Scorecard Map", "+ Add 3.5s Clip at Playhead", "sticky",
+                 "Standings", "Over 1", "Pin &amp; Re-sync Over", "Flag Over at Playhead",
+                 "Sequential", "data-seq-clip"):
+        assert must in ws or must in css, must
 
 
 def test_workspace_omits_removed_clutter():

@@ -79,7 +79,7 @@ DEFAULT_SETTINGS = {
     "venue": "",   # 2.1: named in the descriptions
     "describe_prompts": {},                  # 2.1: your changes to DESCRIBE_PROMPTS (empty = the defaults)
     # 2.1: shown next to the Spawtz link on New match, to find the fixture quickly
-    "standings_url": "",   # 2.1: other ways score sheets write my name ("A Carter", "Al C"); tried after batter_name
+    "standings_url": "https://springvale.spawtz.com/Leagues/Standings?SportId=0&VenueId=2&LeagueId=9&SeasonId=130&DivisionId=654",   # 2.1: shown next to the Spawtz link to find the fixture quickly
     "model": "claude-opus-5-5",
     "clip_before": 1.0,
     "clip_after": 2.0,
@@ -178,6 +178,8 @@ def load_settings() -> dict:
                         for x in s.get("quick_links") or []]
     if s.get("model") not in MODELS:
         s["model"] = DEFAULT_SETTINGS["model"]
+    if not s.get("standings_url"):
+        s["standings_url"] = DEFAULT_SETTINGS["standings_url"]
     return s
 
 
