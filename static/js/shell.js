@@ -58,7 +58,7 @@ function keysPopoverHtml() {
     <div class="kr"><span>Playhead ±1 second</span><kbd>Shift + [ / ]</kbd></div>
     <div class="kr"><span>Set contact at playhead</span><kbd>P</kbd></div>
     <div class="kr"><span>Add 3.5s clip at playhead</span><kbd>A</kbd></div>
-    <div class="kr"><span>In Reel / Hook / Highlight</span><kbd>K / H / S</kbd></div>
+    <div class="kr"><span>In Highlight Reel / Hook / Export Clip</span><kbd>K / H / S</kbd></div>
     <div class="kr"><span>Confirm sync check</span><kbd>Enter</kbd></div>
     <div class="kr"><span>Undo</span><kbd>Ctrl+Z</kbd></div>
   </div>`;

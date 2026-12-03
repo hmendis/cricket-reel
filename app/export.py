@@ -111,16 +111,19 @@ def reel_name(m: dict, sc: dict | None, rtype: str = "batting") -> str:
     return f"{match_slug(m, sc)}_{reel_mod.RTYPE_SLUG.get(rtype, 'batting')}_reel.mp4"
 
 
-def clip_name(c: dict) -> str:
-    """Batting balls as in 2.0 (over3_ball02_4runs.mp4). 2.1: wickets in the field say their innings and kind
-    (their-over12_ball01_bowling_bowled.mp4); clips added in Sync say their kind, label and time."""
-    if c.get("source") == "manual":
-        label = re.sub(r"[^a-z0-9]+", "-", (c.get("label") or "clip").lower()).strip("-") or "clip"
-        return f"{c.get('role', 'other')}_{label}_{int(c['t'] // 60)}m{int(c['t'] % 60):02d}s.mp4"
-    if c.get("wid"):
+def clip_name(c: dict, m: dict | None = None, sc: dict | None = None) -> str:
+    """Batting balls as in 2.0 (over3_ball02_4runs.mp4), wickets in the field, or manual/celebration clips.
+    When match `m` is given, prefixes with `{date}_{team_us}-v-{team_them}_` like highlight reels."""
+    if c.get("source") in ("manual", "celebration"):
+        fallback = "celebration" if c.get("source") == "celebration" else "clip"
+        label = re.sub(r"[^a-z0-9]+", "-", (c.get("label") or fallback).lower()).strip("-") or fallback
+        base = f"{c.get('role', 'other')}_{label}_{int(c['t'] // 60)}m{int(c['t'] % 60):02d}s.mp4"
+    elif c.get("wid"):
         how = re.sub(r"[^a-z]+", "-", c["label"].split("·")[-1].strip().lower()).strip("-") or "wicket"
-        return f"their-over{c['over']}_ball{c['ball']:02d}_{c.get('role', 'fielding')}_{how}.mp4"
-    return f"over{c['over']}_ball{c['ball']:02d}_{result_slug(c)}.mp4"
+        base = f"their-over{c['over']}_ball{c['ball']:02d}_{c.get('role', 'fielding')}_{how}.mp4"
+    else:
+        base = f"over{c['over']}_ball{c['ball']:02d}_{result_slug(c)}.mp4"
+    return f"{match_slug(m, sc)}_{base}" if m is not None else base
 
 
 # ---------- plan ----------
@@ -157,7 +160,7 @@ def plan(match_id: str, what: dict) -> dict:
         if i in clips:
             c = clips[i]
             dur = round(c["before"] + c["after"], 2)
-            files.append({"kind": "clip", "index": i, "name": clip_name(c), "folder": "", "duration": dur,
+            files.append({"kind": "clip", "index": i, "name": clip_name(c, m, sc), "folder": "", "duration": dur,
                           "fits": fits(dur), "warning": None})
     return {"files": files, "reel_total": total, "encoder": pick_encoder(), "mbps": mbps(), "folder": "exports"}
 

@@ -47,8 +47,7 @@ DESCRIBE_PROMPTS = {
         "You write social media descriptions for indoor cricket highlight videos. They are POV videos from a head camera worn by the player.\n\n"
         "Context: the player plays eight-a-side indoor cricket at {venue} in Melbourne. Each video is one kind of highlight: batting, bowling, "
         "fielding, bowling and fielding, or all-round (bat and ball). The facts say which.\n\n"
-        "Audience: Instagram and TikTok drive discovery. Facebook has a loyal male 35-44 community. The player has a large audience in South "
-        "Africa, India and the UK, so use local terms (top net, back net, 7-pointer) only when a global cricket fan can still follow the line.\n\n"
+        "Audience: Meta Reels and TikTok drive discovery, including a strong community across Australia, South Africa, India and the UK, so use local terms (top net, back net, 7-pointer) only when a global cricket fan can still follow the line.\n\n"
         "Search: people find these by searching, and the platforms read the first words most. Open every caption, title and description with "
         "the searchable phrase: \"indoor cricket\", the highlight type and \"POV\", written naturally, e.g. \"Indoor cricket bowling POV at "
         "{venue}\". All of it must be in the first 125 characters. Name the venue as {venue} and say eight-a-side at least once per file, where "
@@ -59,9 +58,9 @@ DESCRIBE_PROMPTS = {
         "Rules: no hashtags anywhere. No call to action (no questions or prompts to comment, follow or share). Emojis are optional and sparing, "
         "and never in the YouTube title. Never invent scores, dismissals, player names or outcomes: use only the facts and the player's own "
         "words. Write each platform fresh, not a trimmed copy of another."),
-    "meta": ("Meta (Instagram + Facebook Reels): one shared caption, 25-35 words. The first line must work on its own before \"more\": the "
+    "meta": ("Meta Reels: one shared caption, 25-35 words. The first line must work on its own before \"more\": the "
              "searchable phrase and the best moment. Then one line of context: the score or figures, the result, the venue. Confident and "
-             "story-led, readable by an older Facebook audience and younger Instagram viewers."),
+             "story-led for all Meta Reels viewers."),
     "tiktok": ("TikTok: 10-20 words. Casual, punchy, conversational, a bit of banter. The searchable phrase goes in the first few words, "
                "because TikTok search weighs early words more. One idea only."),
     "yt_title": ("YouTube Shorts title: at most 50 characters so phones show it whole. Headline style in Title Case, no emojis, no clickbait. "
@@ -92,7 +91,7 @@ DEFAULT_SETTINGS = {
     "lens": "action",
     # E4: shown after the descriptions; editable in Settings
     "quick_links": [
-        {"name": "Facebook / Meta", "url": "https://business.facebook.com/latest/reels_composer/?asset_id=532570773268055&business_id=851631076917091&ir_qe_exposed=1&ref=biz_web_content_manager_published_posts&context_ref=POSTS"},
+        {"name": "Meta", "url": "https://business.facebook.com/latest/reels_composer/?asset_id=532570773268055&business_id=851631076917091&ir_qe_exposed=1&ref=biz_web_content_manager_published_posts&context_ref=POSTS"},
         {"name": "YouTube", "url": "https://studio.youtube.com/channel/UCUCFraVV_vDKIW3LdBTTDRw/videos/short?filter=%5B%5D&sort=%7B%22columnType%22%3A%22date%22%2C%22sortOrder%22%3A%22DESCENDING%22%7D"},
         {"name": "TikTok", "url": "https://www.tiktok.com/tiktokstudio/upload"},
     ],
@@ -174,8 +173,12 @@ def load_settings() -> dict:
     s.update(read_json(SETTINGS_FILE, {}) or {})
     # 2.1: the old default upload links become the new ones (links you changed yourself are kept)
     defaults = {x["name"]: x["url"] for x in DEFAULT_SETTINGS["quick_links"]}
-    s["quick_links"] = [{**x, "url": defaults[x["name"]]} if x.get("url") in OLD_QUICK_LINKS and x.get("name") in defaults else x
-                        for x in s.get("quick_links") or []]
+    renamed = []
+    for x in s.get("quick_links") or []:
+        name = "Meta" if x.get("name") in ("Facebook / Meta", "Instagram / FB", "Facebook / Instagram") else x.get("name")
+        url = defaults[name] if x.get("url") in OLD_QUICK_LINKS and name in defaults else x.get("url")
+        renamed.append({**x, "name": name, "url": url})
+    s["quick_links"] = renamed
     if s.get("model") not in MODELS:
         s["model"] = DEFAULT_SETTINGS["model"]
     if not s.get("standings_url"):

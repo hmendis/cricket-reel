@@ -63,8 +63,9 @@ def _exported_match(c, tmp_data):
     c.get(f"/api/matches/{mid}/arrange")
     d = matches.match_dir(mid)
     clip = matches.load(mid)["clips"][0]
+    sc = config.read_json(d / "scorecard.json")
     from app import export
-    names = [export.reel_name(matches.load(mid), config.read_json(d / "scorecard.json")), export.clip_name(clip)]
+    names = [export.reel_name(matches.load(mid), sc), export.clip_name(clip, matches.load(mid), sc)]
     (d / "exports").mkdir()
     for n in names:
         (d / "exports" / n).write_bytes(b"video")
@@ -93,7 +94,8 @@ def test_describe_job_saves_texts_file_and_cost(tmp_data, monkeypatch):
     m = matches.load(mid)
     assert m["step"] == "described" and set(m["descriptions"]) == set(names)
     txt = (matches.match_dir(mid) / "exports" / j["result"]["name"]).read_text(encoding="utf-8")
-    assert txt.count("=== ") == 2 and "YouTube Shorts title" in txt and GOOD["tiktok"] in txt and "Big night of twos" in txt
+    assert txt.count("=== ") == 2 and "\nMeta\n" in txt and "Instagram + Facebook" not in txt
+    assert "YouTube Shorts title" in txt and GOOD["tiktok"] in txt and "Big night of twos" in txt
     u = c.get("/api/usage", params={"match_id": mid}).json()
     step = next(s for s in u["match"]["steps"] if s["step"] == "describe")
     assert step["calls"] == 2 and step["usd"] == pytest.approx(2 * (1500 * 4 + 600 * 20) / 1e6)
@@ -113,7 +115,11 @@ def test_describe_needs_a_key_and_an_export(tmp_data, monkeypatch):
 def test_quick_links_in_settings(tmp_data):
     c = TestClient(main.app)
     links = c.get("/api/status").json()["settings"]["quick_links"]
-    assert [x["name"] for x in links] == ["Facebook / Meta", "YouTube", "TikTok"] and all(x["url"].startswith("https://") for x in links)
+    assert [x["name"] for x in links] == ["Meta", "YouTube", "TikTok"] and all(x["url"].startswith("https://") for x in links)
+    # Existing saved "Facebook / Meta" settings migrate cleanly to "Meta"
+    config.write_json_atomic(config.SETTINGS_FILE, {"quick_links": [{"name": "Facebook / Meta", "url": "https://example.com"}]})
+    assert config.load_settings()["quick_links"][0]["name"] == "Meta"
+    c.put("/api/settings", json={"quick_links": links})
     new = links + [{"name": "Strava", "url": "https://www.strava.com"}]
     assert c.put("/api/settings", json={"quick_links": new}).json()["quick_links"][-1]["name"] == "Strava"
     assert c.put("/api/settings", json={"quick_links": [{"name": "x", "url": "javascript:alert(1)"}]}).status_code == 400

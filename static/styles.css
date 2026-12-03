@@ -485,6 +485,15 @@ img { max-width: 100%; display: block; }
 .cap-box { border-radius: var(--r-card); background: var(--panel-alt); border: 1px solid var(--border); overflow: hidden; }
 .cap-tabs { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
 .cap-txt { padding: 12px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; margin: 0; color: #E5E7EB; }
+.cap-files { display: flex; flex-wrap: wrap; gap: 6px; }
+.cap-file-pill {
+  height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface);
+  color: var(--muted); font-size: 11.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+}
+.cap-file-pill.on { background: var(--primary-soft); color: var(--primary-soft-text); border-color: rgba(34, 197, 94, .45); }
+.cap-file-pill .kind-tag { font: 700 10px var(--mono); opacity: .78; }
+.exp-file-list { display: flex; flex-direction: column; gap: 4px; max-height: 120px; overflow-y: auto; padding: 6px 8px; border-radius: var(--r-ctrl); background: var(--panel-alt); border: 1px solid var(--border); }
+.exp-file-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); }
 
 /* ---------- Slide-Over Settings Drawer & Popovers ---------- */
 .drawer-back { position: fixed; inset: 0; z-index: 45; background: rgba(0, 0, 0, .52); backdrop-filter: blur(2px); }

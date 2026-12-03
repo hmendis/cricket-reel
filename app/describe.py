@@ -33,7 +33,7 @@ def system_prompt() -> str:
 
 
 class Descriptions(BaseModel):
-    meta: str = Field(description="Instagram + Facebook Reels caption, 25-35 words")
+    meta: str = Field(description="Meta Reels caption, 25-35 words")
     tiktok: str = Field(description="TikTok caption, 10-20 words")
     youtube_title: str = Field(description="YouTube Shorts title, at most 50 characters")
     youtube_description: str = Field(description="YouTube Shorts description, 20-30 words")
@@ -123,7 +123,7 @@ def facts(m: dict, sc: dict | None, file: dict) -> list[str]:
             out.append(f"This clip: their innings, over {c['over']}, ball {c['ball']}: {c.get('batter') or 'the batter'} "
                        f"{c['label'].split('·')[-1].strip().lower()}" + (f", bowled by {c['bowler']}" if c.get("bowler") else "")
                        + (" (the player bowled it)" if c.get("role") == "bowling" else "") + (" (the player took the catch)" if c.get("my_catch") else ""))
-        elif c.get("source") == "manual":
+        elif c.get("source") in ("manual", "celebration"):
             out.append(f"This clip: {(c.get('label') or 'a moment').lower()}, while the team was {'fielding' if c.get('phase') == 'fielding' else 'batting'}")
         else:
             out.append(f"This clip: our innings, over {c['over']}, ball {c['ball']}, result {c['label']}")
@@ -157,7 +157,7 @@ def draft(m: dict, sc: dict | None, file: dict) -> str:
             catch = " - my catch" if c.get("my_catch") else ""
             by = f" off {c['bowler']}" if c.get("bowler") else ""
             parts.insert(0, f"Over {c['over']}, ball {c['ball']}: {c.get('batter') or 'the batter'} {how}{catch}{by}.")
-    elif c and c.get("source") == "manual":
+    elif c and c.get("source") in ("manual", "celebration"):
         parts.insert(0, f"{(c.get('label') or 'A moment').capitalize()} while we were {'fielding' if c.get('phase') == 'fielding' else 'batting'}.")
     elif c:
         parts.insert(0, f"Over {c['over']}, ball {c['ball']}: {c['label'].lower()}. I finished {f['runs']} off {f['balls']}.")
@@ -232,7 +232,7 @@ def render_text(m: dict, sc: dict | None) -> str:
     for name, d in (m.get("descriptions") or {}).items():
         t = d["text"]
         lines += [f"=== {name} ===", f"Prompt: {d.get('prompt', '')}", "",
-                  "Instagram + Facebook", t["meta"], "", "TikTok", t["tiktok"], "",
+                  "Meta", t["meta"], "", "TikTok", t["tiktok"], "",
                   "YouTube Shorts title", t["youtube_title"], "", "YouTube Shorts description", t["youtube_description"], "", ""]
     return "\n".join(lines)
 
@@ -289,7 +289,7 @@ def overview(match_id: str) -> dict:
             kind = "reel" if name.endswith("_reel.mp4") else "clip"
             idx = None
             if kind == "clip":
-                mt = re.match(r"over(\d+)_ball(\d+)_", name)
+                mt = re.search(r"(?:^|_)over(\d+)_ball(\d+)_", name)
                 if mt:
                     idx = next((c["index"] for c in clips.values() if c["over"] == int(mt.group(1)) and c["ball"] == int(mt.group(2))), None)
             f = {"name": name, "kind": kind, "index": idx, "rtype": "batting" if kind == "reel" else None}

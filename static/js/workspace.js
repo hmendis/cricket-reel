@@ -132,7 +132,10 @@ export async function mount(main, { full, routeName, stage }) {
     playheadT: firstClip ? firstClip.t : 0,
     bulk: new Set(),
     playing: false,
+    muted: false,
     plat: 'meta',
+    capFile: null,
+    capPrompts: {},
     url: (m && m.sheet && m.sheet.url) || '',
     highlights: hl,
     uploads: [],
@@ -140,7 +143,7 @@ export async function mount(main, { full, routeName, stage }) {
     expJob: studio.exp && studio.exp.job && isActive(studio.exp.job) ? studio.exp.job : null,
     descBusy: false,
     expReelOn: true,
-    expSoloOn: false,
+    expSoloOn: true,
     stops: {},
     raf: 0,
   };
@@ -390,6 +393,9 @@ function inlineSheetHtml(sc) {
 function renderStage2() {
   const sec = $('#sec-studio');
   if (!sec) return;
+  const prevV = $('#pv');
+  if (prevV) { prevV.pause(); prevV.removeAttribute('src'); prevV.load(); }
+  W.playing = false;
   sec.classList.toggle('stage-muted', W.stage < 2);
 
   if (!W.clips.length) {
@@ -413,7 +419,7 @@ function renderStage2() {
       <div class="stage-bar-l">
         <span class="stage-badge ${W.stage > 2 ? 'done' : 'active'}">${W.stage > 2 ? '✓' : '2'}</span>
         <h2 class="stage-title">Edit &amp; Arrange</h2>
-        <span class="chip-tag">${kept.length} in reel · ${totalSec.toFixed(1)}s</span>
+        <span class="chip-tag">${kept.length} in highlight reel · ${totalSec.toFixed(1)}s</span>
       </div>
       <div class="stage-bar-r">
         <button class="btn sm" id="expandStudioBtn" type="button">Expand ▾</button>
@@ -433,24 +439,24 @@ function renderStage2() {
         <div class="stage-bar-l">
           <span class="stage-badge ${W.stage > 2 ? 'done' : 'active'}">${W.stage > 2 ? '✓' : '2'}</span>
           <h2 class="stage-title">Edit &amp; Arrange</h2>
-          <span class="chip-tag" id="reelSumChip">${kept.length} in reel · ${totalSec.toFixed(1)}s</span>
+          <span class="chip-tag" id="reelSumChip">${kept.length} in highlight reel · ${totalSec.toFixed(1)}s</span>
           <div style="display:flex;gap:4px">
             <button class="pill-btn ${W.filter === 'all' ? 'on' : ''}" data-filter="all" type="button">All <span class="mono">${W.clips.length}</span></button>
-            <button class="pill-btn ${W.filter === 'kept' ? 'on' : ''}" data-filter="kept" type="button">Reel <span class="mono">${kept.length}</span></button>
+            <button class="pill-btn ${W.filter === 'kept' ? 'on' : ''}" data-filter="kept" type="button">In Highlight Reel <span class="mono">${kept.length}</span></button>
             <button class="pill-btn ${W.filter === 'check' ? 'on' : checkCount ? 'warn' : ''}" data-filter="check" type="button">Check <span class="mono">${checkCount}</span></button>
           </div>
         </div>
         <div class="stage-bar-r">
           <div class="seg" role="group" aria-label="Clip order">
             <button type="button" data-strip-order="seq" aria-pressed="${W.stripOrder === 'seq'}">Sequential</button>
-            <button type="button" data-strip-order="reel" aria-pressed="${W.stripOrder === 'reel'}">Reel Order</button>
+            <button type="button" data-strip-order="reel" aria-pressed="${W.stripOrder === 'reel'}">Highlight Reel Order</button>
           </div>
           <button class="btn sm" id="findCelebBtn" type="button">${ic('star', 'sm')}<span>Find Celebrations</span></button>
           <button class="btn sm ghost" id="collapseStudioBtn" type="button">Collapse ▴</button>
           <div style="position:relative">
             <button class="btn icon sm subtle" id="studioMoreBtn" type="button" title="More actions">⋯</button>
-            <div class="match-menu hidden" id="studioMoreMenu" style="left:auto;right:0;width:210px">
-              <button class="match-opt" id="seqResetBtn" type="button">Reset reel to 1..N match order</button>
+            <div class="match-menu hidden" id="studioMoreMenu" style="left:auto;right:0;width:230px">
+              <button class="match-opt" id="seqResetBtn" type="button">Reset highlight reel to 1..N match order</button>
               <button class="match-opt" id="resyncAllBtn" type="button">Re-sync match audio</button>
               <button class="match-opt" id="resyncFixesBtn" type="button">Re-sync with my fixes</button>
               <button class="match-opt" id="toggleBulkBtn" type="button">Toggle bulk select</button>
@@ -492,9 +498,9 @@ function renderStage2() {
         <div class="bulk-bar ${W.bulk.size ? '' : 'hidden'}" id="bulkBar">
           <span class="mono"><span id="bulkCount">${W.bulk.size}</span> selected</span>
           <div style="display:flex;gap:6px">
-            <button class="btn sm" id="bulkKeepBtn" type="button" style="background:#052E16;color:#fff;border-color:#052E16;height:26px">Include in Reel</button>
+            <button class="btn sm" id="bulkKeepBtn" type="button" style="background:#052E16;color:#fff;border-color:#052E16;height:26px">Include in Highlight Reel</button>
             <button class="btn sm" id="bulkDropBtn" type="button" style="background:rgba(0,0,0,.18);color:#052E16;border-color:transparent;height:26px">Exclude</button>
-            <button class="btn sm" id="bulkHlBtn" type="button" style="background:rgba(0,0,0,.18);color:#052E16;border-color:transparent;height:26px">★ Highlight</button>
+            <button class="btn sm" id="bulkHlBtn" type="button" style="background:rgba(0,0,0,.18);color:#052E16;border-color:transparent;height:26px">★ Export as Clips</button>
             <button class="btn sm" id="bulkEscBtn" type="button" style="background:transparent;color:#052E16;border-color:transparent;height:26px">Esc</button>
           </div>
         </div>
@@ -514,7 +520,7 @@ function renderStage2() {
       </div>
       <div class="va-stage">
         <div class="vframe" id="vframe">
-          ${hasProxy ? `<video id="pv" src="/api/matches/${enc(W.id)}/proxy" preload="auto" playsinline muted></video>` : `<div class="v-empty">Preview video appears after syncing media.</div>`}
+          ${hasProxy ? `<video id="pv" src="/api/matches/${enc(W.id)}/proxy" preload="auto" playsinline ${W.muted ? 'muted' : ''}></video>` : `<div class="v-empty">Preview video appears after syncing media.</div>`}
           <div id="pvStage"></div>
           <div class="v-stamp" id="pvStamp">${c ? `${esc(clipShort(c))} · ${clipDur(c).toFixed(1)}s` : ''}</div>
         </div>
@@ -525,6 +531,7 @@ function renderStage2() {
         <button class="btn icon sm subtle" id="nextClipBtn" type="button" title="Next clip (→)">${ic('next', 'sm')}</button>
         <div class="va-scrub" id="vaScrub"><i id="vaScrubFill" style="width:0%"></i></div>
         <span class="mono cap muted" id="pvTime">${mmss(W.playheadT, 1)}</span>
+        <button class="btn icon sm subtle" id="muteBtn" type="button" title="${W.muted ? 'Unmute video' : 'Mute video'}">${ic(W.muted ? 'mute' : 'vol', 'sm')}</button>
       </div>
     </aside>
   </div>`;
@@ -756,7 +763,7 @@ function drawClipStrip() {
     const ballTxt = isCeleb ? '✦ CELEB' : isManual ? '+ CLIP' : `${c.over}.${c.ball}`;
     return `<div class="clip-card ${sel ? 'is-selected' : ''} ${warn ? 'is-warn' : ''} ${c.keep ? '' : 'is-off'} ${checked ? 'is-checked' : ''}" data-cid="${c.index}">
       <div class="cc-top">
-        ${c.keep ? `<input type="number" min="1" class="cc-seq ${num === 1 ? 'hook' : ''}" data-seq-clip="${c.index}" value="${num || ''}" placeholder="–" title="Reel sequence number (1 = Hook)">` : `<span class="cc-num off">OFF</span>`}
+        ${c.keep ? `<input type="number" min="1" class="cc-seq ${num === 1 ? 'hook' : ''}" data-seq-clip="${c.index}" value="${num || ''}" placeholder="–" title="Highlight reel position (1 = Hook)">` : `<span class="cc-num off">OFF</span>`}
         ${warn ? '<span class="cc-chk">CHECK</span>' : `<span class="mono" style="font-size:10px;color:${isCeleb ? 'var(--primary-soft-text)' : 'var(--faint)'}">${ballTxt}</span>`}
       </div>
       <div class="cc-thumb">
@@ -765,7 +772,7 @@ function drawClipStrip() {
           <div class="ha-row"><span></span><button type="button" class="ha-btn ${checked ? 'on' : ''}" data-cact="bulk" title="Select">${checked ? '✓' : ''}</button></div>
           <div class="ha-row">
             <button type="button" class="ha-btn" data-cact="left" title="Move earlier">←</button>
-            <button type="button" class="ha-btn ${c.keep ? 'on' : ''}" data-cact="keep" title="Toggle in reel">${c.keep ? '✓' : '+'}</button>
+            <button type="button" class="ha-btn ${c.keep ? 'on' : ''}" data-cact="keep" title="Toggle in highlight reel">${c.keep ? '✓' : '+'}</button>
             <button type="button" class="ha-btn" data-cact="right" title="Move later">→</button>
           </div>
         </div>
@@ -794,14 +801,14 @@ function drawInspector() {
     <div class="insp-head">
       <div class="insp-id">
         <span class="cc-num ${isHook ? 'hook' : !num ? 'off' : ''}" style="font-size:11.5px;padding:3px 8px">${esc(tag)}</span>
-        ${c.keep ? `<input type="number" min="1" class="seq-inp" id="inspSeqInp" value="${num || ''}" placeholder="#" title="Type reel position 1, 2, 3, 4…">` : ''}
+        ${c.keep ? `<input type="number" min="1" class="seq-inp" id="inspSeqInp" value="${num || ''}" placeholder="#" title="Type highlight reel position 1, 2, 3, 4…">` : ''}
         <strong class="truncate" style="font-size:13.5px">${esc(clipSub(c))}</strong>
         <span class="cap mono muted" style="flex:none">Contact ${mmss(c.t, 1)}</span>
       </div>
       <div class="insp-acts">
-        <button type="button" class="pill-btn ${c.keep ? 'on' : ''}" id="keepBtn">${c.keep ? '✓ In Reel' : 'Skipped'}</button>
+        <button type="button" class="pill-btn ${c.keep ? 'on' : ''}" id="keepBtn">${c.keep ? '✓ In Highlight Reel' : 'Skipped'}</button>
         <button type="button" class="pill-btn ${isHook ? 'on' : ''}" id="hookBtn">${isHook ? '★ Hook' : '☆ Hook'}</button>
-        <button type="button" class="pill-btn ${isHl ? 'on' : ''}" id="soloBtn">${isHl ? '✓ Highlight' : 'Highlight'}</button>
+        <button type="button" class="pill-btn ${isHl ? 'on' : ''}" id="soloBtn">${isHl ? '✓ Export Clip' : 'Export Clip'}</button>
         <button type="button" class="btn icon sm subtle mono" id="mvEarlierBtn" title="Move earlier">←</button>
         <button type="button" class="btn icon sm subtle mono" id="mvLaterBtn" title="Move later">→</button>
       </div>
@@ -901,6 +908,14 @@ function bindVideoEvents() {
   const v = $('#pv');
   cancelAnimationFrame(W.raf);
   if (!v) return;
+  v.muted = !!W.muted;
+  const syncBtn = () => {
+    W.playing = !v.paused && !v.ended;
+    const pb = $('#playBtn');
+    if (pb) pb.innerHTML = ic(W.playing ? 'pause' : 'play', 'sm');
+  };
+  v.addEventListener('play', syncBtn);
+  v.addEventListener('pause', syncBtn);
   const seekToPlayhead = () => {
     if (isFinite(v.duration)) v.currentTime = clamp(W.playheadT, 0, v.duration);
   };
@@ -940,6 +955,17 @@ function syncVideoSeek(t) {
 }
 
 // ---------- STAGE 3: EXPORT & POST (NO YOUTUBE SHORTS) ----------
+function capFileLabel(f) {
+  if (!f) return '';
+  if (f.kind === 'reel') {
+    const label = f.rtype === 'bowlfield' ? 'Bowling + Fielding' : 'Batting';
+    return `Highlight Reel · ${label}`;
+  }
+  const c = f.index != null ? clipBy(f.index) : null;
+  if (c) return `Clip · ${c.over ? `${c.over}.${c.ball} ${clipShort(c)}` : clipShort(c)}`;
+  return `Clip · ${f.name.replace(/\.mp4$/i, '')}`;
+}
+
 function renderStage3() {
   const sec = $('#sec-export');
   if (!sec) return;
@@ -951,9 +977,12 @@ function renderStage3() {
   const nFiles = W.plan ? W.plan.files.length : ((W.expReelOn && W.reel ? 1 : 0) + (W.expSoloOn ? soloClips.length : 0));
   const ej = W.expJob, expRunning = isActive(ej), expDone = ej && ej.status === 'done';
   const files = (W.desc && W.desc.files) || [];
-  const firstFile = files[0] || null;
-  const savedCap = firstFile && firstFile.saved ? firstFile.saved.text : null;
-  const promptVal = firstFile ? ((firstFile.saved && firstFile.saved.prompt) || firstFile.draft || '') : '';
+  if (!files.some(f => f.name === W.capFile)) W.capFile = files[0] ? files[0].name : null;
+  const curFile = files.find(f => f.name === W.capFile) || files[0] || null;
+  const savedCap = curFile && curFile.saved ? curFile.saved.text : null;
+  const promptVal = curFile ? (W.capPrompts[curFile.name] ?? (curFile.saved && curFile.saved.prompt) ?? curFile.draft ?? '') : '';
+  const anySaved = files.filter(f => f.saved && f.saved.text);
+  const planFiles = (W.plan && W.plan.files) || [];
   const links = ((shell.status && shell.status.settings && shell.status.settings.quick_links) || [])
     .filter(q => !/youtube|youtu\.be/i.test(`${q.name} ${q.url}`));
 
@@ -972,14 +1001,15 @@ function renderStage3() {
         <div class="cap muted" style="font-weight:600">Files to Export</div>
         <div class="exp-picks">
           <label class="exp-pick ${W.expReelOn ? 'on' : ''}">
-            <span style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="expReelChk" ${W.expReelOn ? 'checked' : ''}><b>Reel</b></span>
-            <span class="cap mono muted">${W.reel ? W.reel.entries.length : kept.length} · ${totalSec.toFixed(1)}s</span>
+            <span style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="expReelChk" ${W.expReelOn ? 'checked' : ''}><b>Highlight Reel</b></span>
+            <span class="cap mono muted">${W.reel ? W.reel.entries.length : kept.length} clips · ${totalSec.toFixed(1)}s</span>
           </label>
           <label class="exp-pick ${W.expSoloOn ? 'on' : ''}">
-            <span style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="expSoloChk" ${W.expSoloOn ? 'checked' : ''}><b>Highlights</b></span>
+            <span style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="expSoloChk" ${W.expSoloOn ? 'checked' : ''}><b>Clips</b></span>
             <span class="cap mono muted">${soloClips.length} flagged</span>
           </label>
         </div>
+        ${planFiles.length ? `<div class="exp-file-list thin-scroll">${planFiles.map(pf => `<div class="exp-file-item"><span class="truncate mono">${esc(pf.name)}</span><span class="mono" style="flex:none">${Number(pf.duration || 0).toFixed(1)}s</span></div>`).join('')}</div>` : ''}
         ${expRunning ? `<div class="inline-prog" style="margin-top:0">
           <span class="spin"></span>
           <span class="cap">${esc(ej.detail || 'Exporting…')}</span>
@@ -994,25 +1024,32 @@ function renderStage3() {
 
       <div class="export-col div">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <span class="cap muted" style="font-weight:600">Captions</span>
+          <span class="cap muted" style="font-weight:600">Captions · Highlight Reels &amp; Clips</span>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <button class="btn sm" id="genCapBtn" type="button" ${!files.length || W.descBusy || !(shell.status && shell.status.api_key) ? 'disabled' : ''}>${W.descBusy ? '<span class="spin"></span>Writing…' : 'Generate'}</button>
+            ${files.length > 1 ? `<button class="btn sm primary" id="genCapAllBtn" type="button" ${W.descBusy || !(shell.status && shell.status.api_key) ? 'disabled' : ''}>${W.descBusy ? '<span class="spin"></span>Writing…' : `Generate All (${files.length})`}</button>` : ''}
+            <button class="btn sm" id="genCapBtn" type="button" ${!curFile || W.descBusy || !(shell.status && shell.status.api_key) ? 'disabled' : ''}>${W.descBusy ? '<span class="spin"></span>Writing…' : (files.length > 1 ? 'Write This File' : 'Generate')}</button>
             ${links.map(q => `<a class="btn sm ghost" href="${esc(q.url)}" target="_blank" rel="noopener noreferrer">${esc(q.name)} ↗</a>`).join('')}
           </div>
         </div>
-        <input class="inp" id="capPromptInp" type="text" value="${esc(promptVal)}" placeholder="${files.length ? 'What happened in this match…' : 'Export first, then write captions here'}" ${files.length ? '' : 'disabled'}>
+        ${files.length ? `<div class="cap-files">${files.map(f => {
+          const on = curFile && curFile.name === f.name;
+          const done = !!(f.saved && f.saved.text);
+          return `<button type="button" class="cap-file-pill ${on ? 'on' : ''}" data-cap-file="${esc(f.name)}" title="${esc(f.name)}"><span class="kind-tag">${f.kind === 'reel' ? 'REEL' : 'CLIP'}</span><span class="truncate">${esc(capFileLabel(f).replace(/^(Highlight Reel|Clip) · /, ''))}</span>${done ? '<span>✓</span>' : ''}</button>`;
+        }).join('')}</div>` : ''}
+        <input class="inp" id="capPromptInp" type="text" value="${esc(promptVal)}" placeholder="${curFile ? `What happened in this ${curFile.kind === 'reel' ? 'highlight reel' : 'clip'}…` : 'Export first, then write captions here'}" ${curFile ? '' : 'disabled'}>
         <div class="cap-box">
           <div class="cap-tabs">
             <div class="seg" style="border:0;background:transparent">
-              <button type="button" data-plat="meta" aria-pressed="${W.plat === 'meta'}">Instagram / FB</button>
+              <button type="button" data-plat="meta" aria-pressed="${W.plat === 'meta'}">Meta</button>
               <button type="button" data-plat="tiktok" aria-pressed="${W.plat === 'tiktok'}">TikTok</button>
             </div>
             <div style="display:flex;gap:6px">
               <button class="btn sm" id="copyOneBtn" type="button" ${savedCap ? '' : 'disabled'}>Copy</button>
               <button class="btn sm ghost" id="copyBothBtn" type="button" ${savedCap ? '' : 'disabled'}>Copy Both</button>
+              ${anySaved.length > 1 ? `<button class="btn sm ghost" id="copyAllCapBtn" type="button">Copy All (${anySaved.length})</button>` : ''}
             </div>
           </div>
-          <p class="cap-txt">${savedCap ? esc(savedCap[W.plat] || '') : (files.length ? 'Click Generate to write Instagram/FB and TikTok captions.' : 'Export your reel or highlights first to generate platform captions.')}</p>
+          <p class="cap-txt">${savedCap ? esc(savedCap[W.plat] || '') : (curFile ? 'Click Generate to write Meta and TikTok captions for your highlight reels and clips.' : 'Export your highlight reel or clips first to generate Meta and TikTok captions.')}</p>
         </div>
       </div>
     </div>`}`;
@@ -1265,7 +1302,7 @@ function toggleKeepClip(c) {
   W.saveClips.queue();
   renderStage2();
   W.replanExport();
-  showUndoToast(c.keep ? 'Added to reel' : 'Excluded from reel');
+  showUndoToast(c.keep ? 'Added to highlight reel' : 'Removed from highlight reel');
 }
 
 function makeHookClip(c) {
@@ -1283,7 +1320,7 @@ function makeHookClip(c) {
 
 function toggleSoloClip(c) {
   if (!c) return;
-  pushUndo('Toggle highlight');
+  pushUndo('Toggle export clip');
   const next = !exportOn(c);
   c.export_clip = next;
   c.star = next;
@@ -1291,7 +1328,7 @@ function toggleSoloClip(c) {
   renderStage2();
   renderStage3();
   W.replanExport();
-  showUndoToast(next ? 'Flagged as solo highlight' : 'Highlight flag cleared');
+  showUndoToast(next ? 'Flagged to export as clip' : 'Clip export cleared');
 }
 
 function moveClipOrder(index, dir) {
@@ -1375,6 +1412,8 @@ function bind() {
       if (sb) sb.disabled = !((W.match && W.match.videos.length) && (W.scorecard || um));
     } else if (t.id === 'over1Inp') {
       W.over1Str = t.value;
+    } else if (t.id === 'capPromptInp') {
+      if (W.capFile) W.capPrompts[W.capFile] = t.value;
     } else if (t.id === 'clipTextInp') {
       const c = curClip(); if (!c) return;
       const ts = clipTextItems(c);
@@ -1597,18 +1636,18 @@ function bind() {
         const c = clipBy(idx); if (c) c.keep = true;
         if (W.reel && !W.reel.entries.some(x => x.index === idx)) W.reel.entries.push({ uid: uid(), index: idx });
       });
-      W.bulk.clear(); W.saveClips.queue(); W.saveReel.queue(); renderStage2(); W.replanExport(); showUndoToast('Included selected clips'); return;
+      W.bulk.clear(); W.saveClips.queue(); W.saveReel.queue(); renderStage2(); W.replanExport(); showUndoToast('Included selected in highlight reel'); return;
     }
     if (t.closest('#bulkDropBtn')) {
       pushUndo('Bulk exclude');
       W.bulk.forEach(idx => { const c = clipBy(idx); if (c) c.keep = false; });
       if (W.reel) W.reel.entries = W.reel.entries.filter(x => !W.bulk.has(x.index));
-      W.bulk.clear(); W.saveClips.queue(); W.saveReel.queue(); renderStage2(); W.replanExport(); showUndoToast('Excluded selected clips'); return;
+      W.bulk.clear(); W.saveClips.queue(); W.saveReel.queue(); renderStage2(); W.replanExport(); showUndoToast('Excluded selected from highlight reel'); return;
     }
     if (t.closest('#bulkHlBtn')) {
-      pushUndo('Bulk highlight');
+      pushUndo('Bulk export clip');
       W.bulk.forEach(idx => { const c = clipBy(idx); if (c) { c.export_clip = true; c.star = true; } });
-      W.bulk.clear(); W.saveClips.queue(); renderStage2(); renderStage3(); W.replanExport(); showUndoToast('Flagged selected as highlights'); return;
+      W.bulk.clear(); W.saveClips.queue(); renderStage2(); renderStage3(); W.replanExport(); showUndoToast('Flagged selected to export as clips'); return;
     }
     if (t.closest('#bulkEscBtn')) { W.bulk.clear(); renderStage2(); return; }
 
@@ -1673,10 +1712,30 @@ function bind() {
     // Video preview controls
     if (t.closest('#playBtn')) {
       const v = $('#pv');
-      W.playing = !W.playing;
-      if (v) { if (W.playing) v.play().catch(() => {}); else v.pause(); }
+      if (!v) return;
+      if (v.paused) {
+        const c = curClip();
+        if (c) {
+          const start = Math.max(0, c.t - c.before), end = c.t + c.after;
+          if (v.currentTime < start || v.currentTime >= end) v.currentTime = start;
+        }
+        v.muted = !!W.muted;
+        v.play().catch(() => {});
+        W.playing = true;
+      } else {
+        v.pause();
+        W.playing = false;
+      }
       const pb = $('#playBtn');
       if (pb) pb.innerHTML = ic(W.playing ? 'pause' : 'play', 'sm');
+      return;
+    }
+    if (t.closest('#muteBtn')) {
+      W.muted = !W.muted;
+      const v = $('#pv');
+      if (v) v.muted = W.muted;
+      const mb = $('#muteBtn');
+      if (mb) { mb.innerHTML = ic(W.muted ? 'mute' : 'vol', 'sm'); mb.title = W.muted ? 'Unmute video' : 'Mute video'; }
       return;
     }
     if (t.closest('#prevClipBtn')) { stepClip(-1); return; }
@@ -1712,14 +1771,25 @@ function bind() {
     }
     const platBtn = t.closest('[data-plat]');
     if (platBtn) { W.plat = platBtn.dataset.plat; renderStage3(); return; }
-    if (t.closest('#genCapBtn')) {
+    const capFileBtn = t.closest('[data-cap-file]');
+    if (capFileBtn) { W.capFile = capFileBtn.dataset.capFile; renderStage3(); return; }
+    if (t.closest('#genCapAllBtn') || t.closest('#genCapBtn')) {
       const files = (W.desc && W.desc.files) || [];
       if (!files.length) return;
-      const prompt = ($('#capPromptInp')?.value || '').trim();
+      const curPrompt = ($('#capPromptInp')?.value || '').trim();
+      if (W.capFile) W.capPrompts[W.capFile] = curPrompt;
+      const targetFiles = t.closest('#genCapAllBtn') ? files : files.filter(f => f.name === (W.capFile || files[0].name));
+      if (!targetFiles.length) return;
       W.descBusy = true; renderStage3();
       try {
         const j = await api('POST', `/api/matches/${enc(W.id)}/describe`, {
-          files: files.map(f => ({ name: f.name, kind: f.kind, index: f.index, rtype: f.rtype || null, prompt })),
+          files: targetFiles.map(f => ({
+            name: f.name,
+            kind: f.kind,
+            index: f.index,
+            rtype: f.rtype || null,
+            prompt: (W.capPrompts[f.name] ?? (f.saved && f.saved.prompt) ?? f.draft ?? '').trim(),
+          })),
         });
         kickJobs();
         if (W.stops.desc) W.stops.desc();
@@ -1728,17 +1798,27 @@ function bind() {
           W.stops.desc = null; W.descBusy = false; kickJobs();
           W.desc = await api('GET', `/api/matches/${enc(W.id)}/describe`).catch(() => W.desc);
           renderStage3();
-          if (x.status === 'done') toast('Captions written');
+          if (x.status === 'done') toast(`Captions written for ${targetFiles.length} file${targetFiles.length === 1 ? '' : 's'}`);
           else if (x.status === 'failed') toastErr(new Error(x.error || 'Caption generation failed'));
         });
       } catch (err) { W.descBusy = false; renderStage3(); toastErr(err); }
       return;
     }
-    if (t.closest('#copyOneBtn') || t.closest('#copyBothBtn')) {
-      const f = W.desc && W.desc.files && W.desc.files[0];
-      const s = f && f.saved && f.saved.text;
-      if (!s) return;
-      const text = t.closest('#copyBothBtn') ? `Instagram / FB\n${s.meta || ''}\n\nTikTok\n${s.tiktok || ''}` : (s[W.plat] || '');
+    if (t.closest('#copyOneBtn') || t.closest('#copyBothBtn') || t.closest('#copyAllCapBtn')) {
+      const files = (W.desc && W.desc.files) || [];
+      const curFile = files.find(f => f.name === W.capFile) || files[0];
+      let text = '';
+      if (t.closest('#copyAllCapBtn')) {
+        text = files.filter(f => f.saved && f.saved.text).map(f => {
+          const s = f.saved.text;
+          return `=== ${capFileLabel(f)} (${f.name}) ===\nMeta\n${s.meta || ''}\n\nTikTok\n${s.tiktok || ''}`;
+        }).join('\n\n');
+      } else {
+        const s = curFile && curFile.saved && curFile.saved.text;
+        if (!s) return;
+        text = t.closest('#copyBothBtn') ? `Meta\n${s.meta || ''}\n\nTikTok\n${s.tiktok || ''}` : (s[W.plat] || '');
+      }
+      if (!text) return;
       try { await navigator.clipboard.writeText(text); toast('Copied'); } catch (err) { toastErr(new Error('Clipboard copy blocked')); }
     }
   });

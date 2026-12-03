@@ -28,6 +28,10 @@ def test_names():
     assert export.clip_name(w) == "their-over12_ball01_bowling_bowled.mp4"
     assert export.clip_name(dict(w, label="WICKET · RUN OUT", role="fielding")) == "their-over12_ball01_fielding_run-out.mp4"
     assert export.clip_name({"source": "manual", "role": "fielding", "label": "GOOD STOP", "t": 2530.4}) == "fielding_good-stop_42m10s.mp4"
+    # Prefixed with match date + game when match & scorecard are provided
+    assert export.clip_name(c, m, sc) == "2026-11-06_X-RAYTED-v-Lions_over10_ball03_4runs.mp4"
+    assert export.clip_name(w, m, sc) == "2026-11-06_X-RAYTED-v-Lions_their-over12_ball01_bowling_bowled.mp4"
+    assert export.clip_name({"source": "celebration", "role": "batting", "label": "TEAM CHEER", "t": 95.0}, m, sc) == "2026-11-06_X-RAYTED-v-Lions_batting_team-cheer_1m35s.mp4"
 
 
 def test_encoder_args_tag_bt709_and_bitrate():
@@ -91,6 +95,8 @@ def test_export_files_spec(tmp_data, tmp_path, monkeypatch):
     plan = c.post(f"/api/matches/{mid}/export/plan", json=body).json()
     # E1: one file per item, straight into exports/, no per-platform copies
     assert [f["kind"] for f in plan["files"]] == ["reel", "clip"] and {f["folder"] for f in plan["files"]} == {""}
+    slug = export.match_slug(matches.load(mid), config.read_json(matches.match_dir(mid) / "scorecard.json"))
+    assert plan["files"][1]["name"].startswith(f"{slug}_") and plan["files"][1]["name"].endswith(".mp4")
     assert plan["files"][0]["fits"] == ["TikTok", "Reels", "Shorts"] and plan["mbps"] == 40
     j = wait(c, c.post(f"/api/matches/{mid}/export", json=body).json()["id"])
     files = j["result"]["files"]
